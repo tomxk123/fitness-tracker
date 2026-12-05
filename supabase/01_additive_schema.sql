@@ -107,5 +107,11 @@ begin
   end loop;
 end $$;
 
+-- ---------------------------------------------------------------------
+-- [7] 새 테이블 권한을 기존 테이블과 같은 수준으로 (anon 접근 제거, 로그인 사용자는 CRUD만)
+-- ---------------------------------------------------------------------
+revoke all on public.exercise_catalog, public.user_settings from anon;
+revoke truncate, references, trigger on public.exercise_catalog, public.user_settings from authenticated;
+
 -- 확인용
 select tablename from pg_publication_tables where pubname = 'supabase_realtime' order by 1;
