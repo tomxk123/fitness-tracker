@@ -1,6 +1,6 @@
 // 적응형 학습 엔진 — 다음 학습 결정, 난이도 조절, 간격 복습(1·3·7·14·30일)
 import { addDays } from '../lib/date'
-import { CARDS, CARD_MAP, CONCEPT_MAP, CURRICULUM, FRESH_GPT, QUESTION_MAP, type Question } from './content'
+import { ANSWERED, CARDS, CARD_MAP, CONCEPT_MAP, CURRICULUM, FRESH_GPT, QUESTION_MAP, type Question } from './content'
 import type { AttemptMode, Block, BlockKind, SessionState, Step, StudyMode, StudyProgress } from './types'
 
 export const INTERVALS = [0, 1, 3, 7, 14, 30] // review_stage → 다음 복습까지 일수
@@ -353,7 +353,9 @@ export function pickQuestion(skill: string, level: number, shown: string[], pref
     if (pool.length) {
       const pref = preferCard ? pool.filter((q) => q.card === preferCard) : []
       const fresh = pool.filter((q) => FRESH_GPT.includes(q.id))
-      return shuffle(pref.length ? pref : fresh.length ? fresh : pool)[0]
+      const unseen = pool.filter((q) => !ANSWERED.has(q.id))
+      // 우선순위: 연결 카드 > 안 푼 ChatGPT 문제 > 안 푼 문제 > 이미 푼 문제
+      return shuffle(pref.length ? pref : fresh.length ? fresh : unseen.length ? unseen : pool)[0]
     }
   }
   // 모두 봤으면 최근 3개를 제외하고 다시
@@ -400,7 +402,7 @@ export function advance(state: SessionState, progress: ProgressMap): Step | null
     if (b.kind === 'learn') {
       const skill = b.skills[0]
       const p = getP(progress, skillKey(skill), 'skill')
-      const needsConcept = !state.conceptShown.includes(skill) && (p.status === 'new' || p.basic_attempts < 6 || p.level <= 1)
+      const needsConcept = !state.conceptShown.includes(skill) && (b.concept || p.status === 'new' || p.basic_attempts < 6 || p.level <= 1)
       if (needsConcept) {
         state.conceptShown.push(skill)
         return (state.current = { t: 'concept', skill })
@@ -497,4 +499,51 @@ export const MODE_INFO: Record<StudyMode, { label: string; minutes: number; desc
   m60: { label: '60분', minutes: 60, desc: '종합 학습' },
   retry: { label: '다시 풀기', minutes: 5, desc: '틀린 유형 집중' },
   gpt: { label: 'ChatGPT 문제', minutes: 10, desc: 'ChatGPT가 만든 새 문제' },
+}
+
+/* ------------------------------------------------------------------ */
+/* 유형 선택 학습                                                       */
+/* ------------------------------------------------------------------ */
+
+export interface SkillPlanOptions {
+  count?: number
+  gptOnly?: boolean
+  concept?: boolean
+}
+
+/** 사용자가 고른 한 유형만: 개념(필요 시) → 현재 레벨부터 적응형 문제 */
+export function buildSkillPlan(skill: string, opts: SkillPlanOptions = {}): Block[] {
+  const count = opts.count ?? 8
+  if (opts.gptOnly) {
+    const fresh = FRESH_GPT.filter((id) => QUESTION_MAP.get(id)?.skill === skill)
+    const all = CONCEPT_MAP.get(skill)?.questions.filter((q) => q.source === 'gpt').map((q) => q.id) ?? []
+    const ids = (fresh.length ? fresh : all).slice(0, Math.max(count, 10))
+    return ids.length ? [{ ...block('fresh', ids.length), qids: ids }] : []
+  }
+  return [{ ...block('learn', count, [skill]), concept: !!opts.concept }]
+}
+
+export interface SkillInventory {
+  total: number
+  remainingAll: number
+  byLevel: { level: number; total: number; remaining: number; gpt: number }[]
+  gptTotal: number
+  gptFresh: number
+}
+
+/** 유형별 문제 수 · 아직 안 푼 문제 수 (기본 문제은행 + ChatGPT 문제) */
+export function skillInventory(skill: string, answered: Set<string>): SkillInventory {
+  const qs = CONCEPT_MAP.get(skill)?.questions ?? []
+  const byLevel = [1, 2, 3, 4].map((level) => {
+    const l = qs.filter((q) => q.level === level)
+    return { level, total: l.length, remaining: l.filter((q) => !answered.has(q.id)).length, gpt: l.filter((q) => q.source === 'gpt').length }
+  })
+  const gpt = qs.filter((q) => q.source === 'gpt')
+  return {
+    total: qs.length,
+    remainingAll: qs.filter((q) => !answered.has(q.id)).length,
+    byLevel,
+    gptTotal: gpt.length,
+    gptFresh: gpt.filter((q) => !answered.has(q.id)).length,
+  }
 }

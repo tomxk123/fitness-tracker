@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { todayKST } from '../lib/date'
-import { MODE_INFO, buildPlan, newSessionState } from './engine'
+import { MODE_INFO, buildPlan, buildSkillPlan, newSessionState, type SkillPlanOptions } from './engine'
+import { CONCEPT_MAP } from './content'
 import { studyApi, useStudy } from './useStudy'
 import type { SessionState, StudyMode, StudySessionRow } from './types'
 
@@ -22,7 +23,7 @@ export function useStartStudy() {
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
 
-  async function start(mode: StudyMode, retrySkill?: string) {
+  async function start(mode: StudyMode, retrySkill?: string, skillOpts?: SkillPlanOptions & { pick?: boolean }) {
     setBusy(true)
     setErr(null)
     try {
@@ -34,9 +35,14 @@ export function useStartStudy() {
         await studyApi.updateSession(active.id, { status: row.status, ended_at: row.ended_at })
       }
       const minutes = mode === 'daily' ? st.profile.daily_goal_minutes : MODE_INFO[mode].minutes
-      const blocks = buildPlan(mode, minutes, st.progress, today, retrySkill)
-      if (!blocks.length) throw new Error('지금 추천할 학습이 없습니다.')
+      const pick = !!skillOpts?.pick && !!retrySkill
+      const blocks = pick ? buildSkillPlan(retrySkill!, skillOpts) : buildPlan(mode, minutes, st.progress, today, retrySkill)
+      if (!blocks.length) throw new Error(skillOpts?.gptOnly ? '이 유형의 ChatGPT 문제가 아직 없어요. 요청문을 복사해 ChatGPT에 보내 주세요.' : '지금 추천할 학습이 없습니다.')
       const state = newSessionState(blocks, st.progress)
+      if (pick) {
+        state.title = `${skillOpts?.gptOnly ? 'ChatGPT 문제' : '유형 학습'} · ${CONCEPT_MAP.get(retrySkill!)?.title}`
+        state.focusSkill = retrySkill
+      }
       const row = await studyApi.createSession({
         study_date: today,
         mode,
@@ -56,5 +62,8 @@ export function useStartStudy() {
     }
   }
 
-  return { start, busy, err, active, resume: () => active && nav(`/study/session/${active.id}`) }
+  /** 유형을 골라 공부 (세션 mode 는 기존 DB 제약 안의 'retry' 로 저장) */
+  const startSkill = (skill: string, opts: SkillPlanOptions = {}) => start('retry', skill, { ...opts, pick: true })
+
+  return { start, startSkill, busy, err, active, resume: () => active && nav(`/study/session/${active.id}`) }
 }

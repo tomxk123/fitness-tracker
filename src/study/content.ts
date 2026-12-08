@@ -590,7 +590,14 @@ export const FRESH_GPT: string[] = []
 export function setFreshGpt(ids: string[]) {
   FRESH_GPT.splice(0, FRESH_GPT.length, ...ids)
 }
+/** 한 번이라도 푼 문제 (최근 120일) — 안 푼 문제를 먼저 출제 */
+export const ANSWERED = new Set<string>()
+export function setAnswered(ids: Iterable<string>) {
+  ANSWERED.clear()
+  for (const id of ids) ANSWERED.add(id)
+}
 export function markAnswered(id: string) {
+  ANSWERED.add(id)
   const i = FRESH_GPT.indexOf(id)
   if (i >= 0) FRESH_GPT.splice(i, 1)
 }

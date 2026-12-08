@@ -8,20 +8,14 @@ import { Badge, Card, ErrorText, Field, Hint, Input, PageTitle, Progress, Stat }
 import { BarSeries, LineSeries } from '../components/charts'
 import { fmtFull, fmtMD, todayKST } from '../lib/date'
 import { weekStats } from '../lib/domain'
-import { CARD_MAP, CONCEPT_MAP, CURRICULUM, LEVEL_LABEL, SUBJECTS } from './content'
-import { MODE_INFO, analyze, basicRate, buildPlan, describePlan, examRate, skillKey, skillScore } from './engine'
+import { CARD_MAP, CONCEPT_MAP, CURRICULUM, SUBJECTS } from './content'
+import { MODE_INFO, analyze, buildPlan, describePlan, skillKey, skillScore } from './engine'
 import { accuracyByDate, activeDates, dday, fmtHM, minutesByDay, monthly, secondsOn, streakDays, totalSeconds, wrongNotes } from './stats'
 import type { SessionState, StudyMode } from './types'
 import SETUP_SQL from '../../supabase/study_setup_all.sql?raw'
 import { buildGptPrompt } from './gptPrompt'
+import SkillPicker from './SkillPicker'
 import { FRESH_GPT } from './content'
-
-const STATUS: Record<string, { label: string; tone: 'neutral' | 'info' | 'good' | 'warn' }> = {
-  new: { label: '시작 전', tone: 'neutral' },
-  learning: { label: '학습 중', tone: 'info' },
-  reviewing: { label: '복습 중', tone: 'warn' },
-  mastered: { label: '숙달', tone: 'good' },
-}
 
 export default function StudyHome() {
   const st = useStudy()
@@ -53,6 +47,8 @@ function Home() {
   const engScore = Math.round(CURRICULUM.reduce((s, c) => s + skillScore(st.progress.get(skillKey(c.key))), 0) / CURRICULUM.length)
   const fitWeek = weekStats(today, fit.plans, fit.sessions, fit.settings, today)
   const activeState = active?.state as SessionState | undefined
+  // 오늘의 공부를 끝냈거나 하루 목표 시간을 채웠으면 '완료' 표시 — 그래도 계속 학습 가능
+  const dailyDone = st.sessions.some((s) => s.study_date === today && s.mode === 'daily' && s.status === 'completed') || todaySec >= goalSec
   const allExam = [...st.progress.values()].filter((p) => p.kind === 'skill')
   const examTotals = allExam.reduce((s, p) => ({ n: s.n + p.exam_attempts, c: s.c + p.exam_correct }), { n: 0, c: 0 })
   const basicTotals = allExam.reduce((s, p) => ({ n: s.n + p.basic_attempts, c: s.c + p.basic_correct }), { n: 0, c: 0 })
@@ -65,7 +61,7 @@ function Home() {
       <div className="grid gap-4 lg:grid-cols-[1.3fr_1fr]">
         <section className="card overflow-hidden">
           <div className="bg-blue-600 p-5 text-white dark:bg-blue-700">
-            <div className="text-sm opacity-90">오늘 해야 할 공부</div>
+            <div className="text-sm opacity-90">{dailyDone ? '추가로 하면 좋은 공부' : '오늘 해야 할 공부'}</div>
             <ul className="mt-2 space-y-1 text-[15px]">
               {describePlan(dailyPlan).map((l) => (
                 <li key={l} className="flex gap-2"><span className="opacity-70">•</span>{l}</li>
@@ -80,6 +76,16 @@ function Home() {
                   <button className="btn border border-white/40 py-3 text-white hover:bg-white/10" disabled={busy} onClick={() => start('daily')}>
                     <RotateCw size={16} /> 새로 시작
                   </button>
+                </>
+              ) : dailyDone ? (
+                <>
+                  <div className="flex flex-1 items-center gap-2 rounded-lg bg-white/15 px-3 py-3 font-semibold">
+                    <CheckCircle2 size={18} /> 오늘의 공부 완료!
+                  </div>
+                  <button className="btn bg-white py-3 font-semibold text-blue-700 hover:bg-blue-50" disabled={busy} onClick={() => start('daily')}>
+                    <Play size={16} /> 추가 학습 계속하기
+                  </button>
+                  <a href="#skills" className="btn border border-white/40 py-3 text-white hover:bg-white/10">유형 골라서 하기</a>
                 </>
               ) : (
                 <button className="btn flex-1 bg-white py-3.5 text-base font-semibold text-blue-700 hover:bg-blue-50" disabled={busy} onClick={() => start('daily')}>
@@ -173,43 +179,7 @@ function Home() {
         </Card>
       </div>
 
-      <Card title="문법 유형별 숙련도" sub="숙련도 = 레벨 35% + 최근 정답률 45% + 며칠 뒤 기억률 20%">
-        <div className="space-y-3">
-          {CURRICULUM.map((c, i) => {
-            const p = st.progress.get(skillKey(c.key))
-            const score = skillScore(p)
-            const br = basicRate(p)
-            const er = examRate(p)
-            const s = STATUS[p?.status ?? 'new']
-            return (
-              <div key={c.key}>
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm">
-                  <span className="w-5 text-xs text-zinc-400">{i + 1}</span>
-                  <span className="font-medium">{c.title}</span>
-                  <Badge tone={s.tone}>{s.label}</Badge>
-                  {p?.weak && <Badge tone="bad">취약</Badge>}
-                  <span className="ml-auto text-xs tabular-nums text-zinc-500">{score}</span>
-                </div>
-                <div className="ml-7 mt-1">
-                  <Progress value={score / 100} color={p?.weak ? 'var(--c-4)' : 'var(--c-strength)'} />
-                  <div className="mt-1 flex flex-wrap gap-x-3 text-[11px] text-zinc-500">
-                    {p && p.status !== 'new' ? (
-                      <>
-                        <span>{LEVEL_LABEL[p.level]}</span>
-                        <span>기초 {br != null ? `${Math.round(br * 100)}% (${p.basic_correct}/${p.basic_attempts})` : '-'}</span>
-                        <span>실전 {er != null ? `${Math.round(er * 100)}% (${p.exam_correct}/${p.exam_attempts})` : '-'}</span>
-                        {p.next_review_on && <span>다음 복습 {fmtMD(p.next_review_on)}</span>}
-                      </>
-                    ) : (
-                      <span>{c.short}</span>
-                    )}
-                  </div>
-                </div>
-              </div>
-            )
-          })}
-        </div>
-      </Card>
+      <SkillPicker />
 
       <div className="grid gap-4 lg:grid-cols-2">
         <Card title="날짜별 정답률 (최근 14일)" sub={`기초 ${basicTotals.n ? Math.round((basicTotals.c / basicTotals.n) * 100) : '-'}% · 실전 ${examTotals.n ? Math.round((examTotals.c / examTotals.n) * 100) : '-'}% — 따로 관리`}>

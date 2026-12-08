@@ -58,8 +58,9 @@ function Runner({ row }: { row: StudySessionRow }) {
     [row.id],
   )
 
-  // 첫 진입: 현재 단계가 없으면 다음 단계 결정
+  // 첫 진입: 맨 위에서 시작, 현재 단계가 없으면 다음 단계 결정
   useEffect(() => {
+    window.scrollTo({ top: 0 })
     if (!state.current && !state.finished) {
       const s = structuredClone(state)
       advance(s, st.progress)
@@ -175,7 +176,7 @@ function Runner({ row }: { row: StudySessionRow }) {
           <span className="w-12 text-right text-xs tabular-nums text-zinc-500">{mm}</span>
         </div>
         <div className="mt-1 flex justify-between text-[11px] text-zinc-500">
-          <span>{MODE_INFO[row.mode].label} · {state.doneSteps}/{state.totalSteps}</span>
+          <span className="truncate">{state.title ?? MODE_INFO[row.mode].label} · {state.doneSteps}/{state.totalSteps}</span>
           <span>{st.pendingWrites > 0 ? '저장 중…' : st.writeError ? <button className="text-red-600 underline" onClick={st.retryWrites}>저장 실패 · 다시 시도</button> : '저장됨'}</span>
         </div>
       </div>
@@ -413,7 +414,7 @@ function CardView({ step, state, onAnswer, onNext }: { step: Extract<Step, { t: 
 
 function Summary({ state, seconds }: { state: SessionState; seconds: number }) {
   const st = useStudy()
-  const { start, busy } = useStartStudy()
+  const { start, startSkill, busy } = useStartStudy()
   const graded = state.log
   const correct = graded.filter((l) => l.correct).length
   const skills = [...new Set(graded.map((l) => l.skill))].filter((s) => CONCEPT_MAP.has(s))
@@ -466,9 +467,18 @@ function Summary({ state, seconds }: { state: SessionState; seconds: number }) {
           {tomorrow.weakSkills[0] && <li>약점: {CONCEPT_MAP.get(tomorrow.weakSkills[0])?.title}</li>}
         </ul>
       </div>
-      <div className="grid grid-cols-2 gap-2">
-        <Link to="/study" className="btn-outline py-3">대시보드</Link>
-        <button className="btn-primary py-3" disabled={busy} onClick={() => start('m5')}>5분 더 하기</button>
+      <div className="space-y-2">
+        <div className="text-sm font-semibold">계속 공부하기</div>
+        <div className="grid grid-cols-2 gap-2">
+          {state.focusSkill ? (
+            <button className="btn-primary py-3" disabled={busy} onClick={() => startSkill(state.focusSkill!)}>같은 유형 더 하기</button>
+          ) : (
+            <button className="btn-primary py-3" disabled={busy} onClick={() => start('daily')}>추천 학습 더 하기</button>
+          )}
+          <button className="btn-outline py-3" disabled={busy} onClick={() => start('m5')}>약점 5분</button>
+          <Link to="/study#skills" className="btn-outline py-3">다른 유형 고르기</Link>
+          <Link to="/study" className="btn-ghost py-3">대시보드</Link>
+        </div>
       </div>
     </div>
   )

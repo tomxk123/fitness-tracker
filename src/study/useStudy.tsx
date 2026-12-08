@@ -4,7 +4,7 @@ import { useAuth } from '../hooks/useAuth'
 import { todayKST } from '../lib/date'
 import type { StudyAttempt, StudyProfile, StudyProgress, StudyRecord, StudySessionRow } from './types'
 import type { ProgressMap } from './engine'
-import { registerExtraQuestions, setFreshGpt, type ExtraResult, type ExtraRow } from './content'
+import { registerExtraQuestions, setAnswered, setFreshGpt, type ExtraResult, type ExtraRow } from './content'
 
 const DEFAULT_PROFILE: Omit<StudyProfile, 'user_id'> = {
   exam_name: '2027 경찰공무원(순경) 공채',
@@ -85,6 +85,7 @@ export function StudyProvider({ children }: { children: ReactNode }) {
       // 진행 중인 쓰기가 있으면 로컬 상태를 덮어쓰지 않음
       // ChatGPT 문제: 형식 검사 후 출제 풀에 등록, 아직 안 푼 문제는 우선 출제
       const attemptRows = check(att) as StudyAttempt[]
+      setAnswered(attemptRows.map((a) => a.question_id))
       if (!qs.error) {
         const res = registerExtraQuestions((qs.data ?? []) as ExtraRow[], todayKST())
         const answered = new Set(attemptRows.map((a) => a.question_id))

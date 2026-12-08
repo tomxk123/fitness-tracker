@@ -91,6 +91,7 @@ export interface Block {
   skills: string[]
   cards: string[]
   qids?: string[] // fresh: ChatGPT 문제 id
+  concept?: boolean // learn: 개념 설명을 먼저 보여 줌
   remaining: number
   total: number
 }
@@ -117,4 +118,6 @@ export interface SessionState {
   log: { id: string; skill: string; correct: boolean; mode: AttemptMode }[]
   before: Record<string, { level: number; score: number }>
   finished: boolean
+  title?: string // 화면에 보일 세션 이름 (유형 선택 학습 등)
+  focusSkill?: string
 }
