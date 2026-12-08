@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react'
 import { NavLink, Outlet } from 'react-router-dom'
 import {
   LayoutDashboard,
@@ -14,6 +15,8 @@ import {
   Wifi,
   WifiOff,
   GraduationCap,
+  PanelLeftClose,
+  PanelLeftOpen,
 } from 'lucide-react'
 import { useAuth } from '../hooks/useAuth'
 import { useData } from '../hooks/useData'
@@ -58,13 +61,42 @@ function SyncBadge() {
 export default function Layout() {
   const { user, signOut } = useAuth()
   const { theme, toggle } = useTheme()
+  // PC 왼쪽 메뉴 숨기기/보이기 (화면 설정만 브라우저에 기억)
+  const [navOpen, setNavOpen] = useState(() => {
+    try {
+      return localStorage.getItem('sidebar') !== 'hidden'
+    } catch {
+      return true
+    }
+  })
+  useEffect(() => {
+    try {
+      localStorage.setItem('sidebar', navOpen ? 'shown' : 'hidden')
+    } catch {
+      /* 무시 */
+    }
+  }, [navOpen])
+  useEffect(() => {
+    // Ctrl/Cmd + B 로도 전환
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b' && !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)) {
+        e.preventDefault()
+        setNavOpen((v) => !v)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
   const { error } = useData()
 
   return (
     <div className="flex min-h-full">
       {/* 데스크톱 사이드바 */}
-      <aside className="sticky top-0 hidden h-screen w-56 shrink-0 flex-col border-r border-zinc-200 bg-white px-3 py-4 dark:border-zinc-800 dark:bg-zinc-900 md:flex">
+      <aside className={cx('sticky top-0 hidden h-screen w-56 shrink-0 flex-col border-r border-zinc-200 bg-white px-3 py-4 dark:border-zinc-800 dark:bg-zinc-900', navOpen && 'md:flex')}>
         <div className="mb-6 flex items-center gap-2 px-2">
+          <button className="btn-ghost order-last ml-auto p-1.5" onClick={() => setNavOpen(false)} aria-label="메뉴 숨기기" title="메뉴 숨기기 (Ctrl+B)">
+            <PanelLeftClose size={18} />
+          </button>
           <img src="/favicon.svg" alt="" className="h-7 w-7" />
           <div>
             <div className="text-sm font-bold leading-tight">Fitness Tracker</div>
@@ -112,7 +144,17 @@ export default function Layout() {
             <img src="/favicon.svg" alt="" className="h-6 w-6" />
             <span className="whitespace-nowrap text-sm font-bold">Fitness Tracker</span>
           </div>
-          <div className="hidden md:block" />
+          <div className="hidden items-center gap-2 md:flex">
+            {!navOpen && (
+              <>
+                <button className="btn-ghost p-1.5" onClick={() => setNavOpen(true)} aria-label="메뉴 보이기" title="메뉴 보이기 (Ctrl+B)">
+                  <PanelLeftOpen size={18} />
+                </button>
+                <img src="/favicon.svg" alt="" className="h-6 w-6" />
+                <span className="whitespace-nowrap text-sm font-bold">Fitness Tracker</span>
+              </>
+            )}
+          </div>
           <div className="flex items-center gap-1">
             <SyncBadge />
             <NavLink to="/overload" className="btn-ghost p-1.5 md:hidden" aria-label="점진적 과부하">

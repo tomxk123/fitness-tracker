@@ -227,8 +227,13 @@ export function buildPlan(mode: StudyMode, minutes: number, progress: ProgressMa
   const learn = (n: number) => a.learnSkill && add(block('learn', n, [a.learnSkill]))
   const weak = (n: number) => {
     const sk = a.weakSkills.filter((s) => s !== a.learnSkill).slice(0, 3)
-    if (sk.length) add(block('weak', n, sk))
-    else learn(n)
+    if (sk.length) return add(block('weak', n, sk))
+    // 아직 약점을 판단할 유형이 없으면 개념 학습 블록을 늘림 (같은 블록이 두 번 나오지 않게)
+    const lb = blocks.find((b) => b.kind === 'learn')
+    if (lb) {
+      lb.remaining += n
+      lb.total += n
+    } else learn(n)
   }
   const review = (max: number) => add(block('review', Math.min(max, a.dueSkills.length), a.dueSkills.slice(0, max)))
   const cards = (n: number) => {
