@@ -1,6 +1,6 @@
 // study_* 테이블 행 타입 (supabase/03_study_schema.sql)
 
-export type StudyMode = 'daily' | 'm3' | 'm5' | 'm10' | 'm30' | 'm60' | 'retry'
+export type StudyMode = 'daily' | 'm3' | 'm5' | 'm10' | 'm30' | 'm60' | 'retry' | 'gpt'
 export type AttemptMode = 'learn' | 'review' | 'weak' | 'practice' | 'mock' | 'card'
 export type ProgressStatus = 'new' | 'learning' | 'reviewing' | 'mastered'
 
@@ -84,12 +84,13 @@ export interface StudyRecord {
 
 /* 세션 진행 상태 (study_sessions.state 에 저장 → 이어하기) */
 
-export type BlockKind = 'cards' | 'review' | 'learn' | 'weak' | 'practice' | 'mock'
+export type BlockKind = 'cards' | 'review' | 'learn' | 'weak' | 'practice' | 'mock' | 'fresh'
 
 export interface Block {
   kind: BlockKind
   skills: string[]
   cards: string[]
+  qids?: string[] // fresh: ChatGPT 문제 id
   remaining: number
   total: number
 }

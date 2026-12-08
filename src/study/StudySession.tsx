@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import { ArrowRight, CheckCircle2, Lightbulb, X, XCircle, BookOpen, RotateCcw, TrendingUp, TrendingDown } from 'lucide-react'
 import { addDays, fmtMD, todayKST } from '../lib/date'
 import { Badge, Progress, cx } from '../components/ui'
-import { CARDS, CARD_MAP, CONCEPT_MAP, LEVEL_LABEL, QUESTION_MAP } from './content'
+import { CARDS, CARD_MAP, CONCEPT_MAP, LEVEL_LABEL, QUESTION_MAP, markAnswered } from './content'
 import { MODE_INFO, advance, analyze, applyAnswer, blankProgress, cardKey, getP, recordInSession, skillKey, skillScore, type AnswerEffect } from './engine'
 import { studyApi, useStudy } from './useStudy'
 import { useStartStudy } from './useStartStudy'
@@ -134,6 +134,7 @@ function Runner({ row }: { row: StudySessionRow }) {
           updates.push({ ...blankProgress(cardKey(c.key), 'card'), review_stage: 1, next_review_on: addDays(today, 1), status: 'reviewing', introduced_at: nowIso })
         }
       }
+      markAnswered(step.qid)
       attempt = { session_id: row.id, study_date: today, subject: 'english', skill_key: step.skill, question_id: step.qid, card_key: q.card ?? null, mode: step.mode, level: q.level, choice_count: q.choices.length, selected, correct, used_hint: hintShown, time_ms: Date.now() - qStart.current }
     } else {
       const card = CARD_MAP.get(step.card)!
@@ -336,6 +337,7 @@ function QuestionView({
         <Badge tone="info">{MODE_BADGE[step.mode]}</Badge>
         <Badge>{c.title}</Badge>
         <Badge>{LEVEL_LABEL[q.level]}</Badge>
+        {q.source === 'gpt' && <Badge tone="warn">ChatGPT 생성</Badge>}
       </div>
       <Sentence text={q.text} fill={ans?.selected} ok={ans?.correct} />
       {ans && q.ko && <p className="text-sm text-zinc-500">{q.ko}</p>}

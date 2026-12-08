@@ -50,7 +50,7 @@ create table if not exists public.study_sessions (
   id              uuid primary key default gen_random_uuid(),
   user_id         uuid not null default auth.uid() references auth.users(id) on delete cascade,
   study_date      date not null default (now() at time zone 'Asia/Seoul')::date,
-  mode            text not null check (mode in ('daily','m3','m5','m10','m30','m60','retry')),
+  mode            text not null check (mode in ('daily','m3','m5','m10','m30','m60','retry','gpt')),
   planned_minutes int,
   active_seconds  int  not null default 0,
   status          text not null default 'active' check (status in ('active','completed','abandoned')),
@@ -99,11 +99,32 @@ create table if not exists public.study_records (
   created_at  timestamptz not null default now()
 );
 
+-- [6] ChatGPT가 만들어 넣는 추가 문제 (사이트가 자동으로 출제에 섞어 씀)
+create table if not exists public.study_questions (
+  id         uuid primary key default gen_random_uuid(),
+  user_id    uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  skill_key  text not null,                      -- gerund_inf, suggest_demand, subj_past, subj_past_perfect, rel_pronoun, conjunction, tense_progressive, tense_perfect_prog, modal
+  level      int  not null check (level between 1 and 4), -- 1: 보기 2개, 2: 보기 3개, 3: 보기 4개, 4: 실전형 긴 문장 보기 4개
+  text       text not null check (position('___' in text) > 0),
+  choices    jsonb not null check (jsonb_typeof(choices) = 'array' and jsonb_array_length(choices) between 2 and 4),
+  answer     text not null,
+  hint       text,
+  why        text not null,
+  ko         text,
+  card       text,
+  source     text not null default 'chatgpt',
+  batch      text,
+  active     boolean not null default true,
+  created_at timestamptz not null default now(),
+  check (choices ? answer)
+);
+create index if not exists study_questions_user_idx on public.study_questions (user_id, skill_key, level);
+
 -- RLS · 권한 · 소유자 트리거 · Realtime
 do $$
 declare t text;
 begin
-  foreach t in array array['study_profile','study_progress','study_sessions','study_attempts','study_records'] loop
+  foreach t in array array['study_profile','study_progress','study_sessions','study_attempts','study_records','study_questions'] loop
     execute format('alter table public.%I enable row level security', t);
     execute format('drop policy if exists own_rows on public.%I', t);
     execute format('create policy own_rows on public.%I for all to authenticated using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id)', t);

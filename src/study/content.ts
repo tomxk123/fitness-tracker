@@ -1,3 +1,5 @@
+import { kstDateStr } from '../lib/date'
+
 // 지텔프(G-TELP) Level 2 문법 커리큘럼 — 직접 작성한 개념 설명·예문·문제 (외부 API 없음)
 // 레벨: 1 = 2지선다 짧은 문장(힌트), 2 = 3지선다, 3 = 4지선다, 4 = 실전형 긴 문장 4지선다
 
@@ -11,6 +13,7 @@ export interface Question {
   why: string // 해설(쉬운 한국어)
   ko?: string // 문장 해석
   card?: string // 연결된 암기 카드 key
+  source?: 'gpt' // ChatGPT가 DB(study_questions)에 넣은 문제
 }
 
 export interface Concept {
@@ -413,7 +416,9 @@ export const CURRICULUM: Concept[] = [
 ]
 
 export const CONCEPT_MAP = new Map(CURRICULUM.map((c) => [c.key, c]))
-export const QUESTION_MAP = new Map(CURRICULUM.flatMap((c) => c.questions.map((q) => [q.id, { ...q, skill: c.key }] as const)))
+export const QUESTION_MAP = new Map<string, Question & { skill: string }>(
+  CURRICULUM.flatMap((c) => c.questions.map((q) => [q.id, { ...q, skill: c.key }] as const)),
+)
 
 /* ===================================================================== */
 /* 암기 카드                                                               */
@@ -514,3 +519,78 @@ export const SUBJECTS = [
   { key: 'police', name: '경찰학', kind: '필기', ready: false },
   { key: 'fitness', name: '체력 (순환식 체력검사)', kind: '체력', ready: true },
 ] as const
+
+/* ===================================================================== */
+/* ChatGPT가 만든 추가 문제 (study_questions) 등록                          */
+/* ===================================================================== */
+export const EXPECTED_CHOICES: Record<number, number> = { 1: 2, 2: 3, 3: 4, 4: 4 }
+
+export interface ExtraRow {
+  id: string
+  skill_key: string
+  level: number
+  text: string
+  choices: unknown
+  answer: string
+  hint: string | null
+  why: string
+  ko: string | null
+  card: string | null
+  created_at: string
+}
+
+export interface ExtraResult {
+  added: number
+  bySkill: Record<string, number>
+  today: number
+  invalid: { id: string; reason: string; text: string }[]
+}
+
+/** DB 문제를 검사해 출제 풀에 넣음. 형식이 맞지 않는 문제는 출제하지 않고 목록으로 돌려줌 */
+export function registerExtraQuestions(rows: ExtraRow[], today: string): ExtraResult {
+  for (const c of CURRICULUM) c.questions = c.questions.filter((q) => q.source !== 'gpt')
+  for (const id of [...QUESTION_MAP.keys()]) if (id.startsWith('gpt-')) QUESTION_MAP.delete(id)
+  const res: ExtraResult = { added: 0, bySkill: {}, today: 0, invalid: [] }
+  for (const r of rows) {
+    const c = CONCEPT_MAP.get(r.skill_key)
+    const choices = Array.isArray(r.choices) ? r.choices.map((x) => String(x).trim()) : []
+    let reason = ''
+    if (!c) reason = `알 수 없는 유형(${r.skill_key})`
+    else if (choices.length !== EXPECTED_CHOICES[r.level]) reason = `레벨 ${r.level}은 보기 ${EXPECTED_CHOICES[r.level]}개여야 함 (현재 ${choices.length}개)`
+    else if (new Set(choices).size !== choices.length) reason = '보기가 중복됨'
+    else if (!choices.includes(r.answer.trim())) reason = '정답이 보기에 없음'
+    else if ((r.text.match(/___/g) ?? []).length !== 1) reason = '빈칸(___)이 정확히 1개여야 함'
+    if (reason || !c) {
+      res.invalid.push({ id: r.id, reason, text: r.text })
+      continue
+    }
+    const q: Question = {
+      id: `gpt-${r.id}`,
+      level: r.level as Question['level'],
+      text: r.text,
+      choices,
+      answer: r.answer.trim(),
+      hint: r.hint ?? '빈칸 앞뒤 단서를 찾아보세요.',
+      why: r.why,
+      ko: r.ko ?? undefined,
+      card: r.card && CARD_MAP.has(r.card) ? r.card : undefined,
+      source: 'gpt',
+    }
+    c.questions.push(q)
+    QUESTION_MAP.set(q.id, { ...q, skill: c.key })
+    res.added += 1
+    res.bySkill[c.key] = (res.bySkill[c.key] ?? 0) + 1
+    if (kstDateStr(new Date(r.created_at)) === today) res.today += 1
+  }
+  return res
+}
+
+/** 아직 한 번도 풀지 않은 ChatGPT 문제 (만든 순서) — 우선 출제 */
+export const FRESH_GPT: string[] = []
+export function setFreshGpt(ids: string[]) {
+  FRESH_GPT.splice(0, FRESH_GPT.length, ...ids)
+}
+export function markAnswered(id: string) {
+  const i = FRESH_GPT.indexOf(id)
+  if (i >= 0) FRESH_GPT.splice(i, 1)
+}

@@ -1,6 +1,6 @@
 import { useMemo, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
-import { Play, RotateCw, Flame, Clock, CalendarClock, ChevronRight, Copy, CheckCircle2, AlertTriangle } from 'lucide-react'
+import { Play, RotateCw, Flame, Clock, CalendarClock, Sparkles, ChevronRight, Copy, CheckCircle2, AlertTriangle } from 'lucide-react'
 import { useStudy } from './useStudy'
 import { useStartStudy } from './useStartStudy'
 import { useData } from '../hooks/useData'
@@ -13,6 +13,8 @@ import { MODE_INFO, analyze, basicRate, buildPlan, describePlan, examRate, skill
 import { accuracyByDate, activeDates, dday, fmtHM, minutesByDay, monthly, secondsOn, streakDays, totalSeconds, wrongNotes } from './stats'
 import type { SessionState, StudyMode } from './types'
 import SETUP_SQL from '../../supabase/study_setup_all.sql?raw'
+import { buildGptPrompt } from './gptPrompt'
+import { FRESH_GPT } from './content'
 
 const STATUS: Record<string, { label: string; tone: 'neutral' | 'info' | 'good' | 'warn' }> = {
   new: { label: '시작 전', tone: 'neutral' },
@@ -122,6 +124,8 @@ function Home() {
           />
         </Card>
       </div>
+
+      <GptCard />
 
       <div className="grid gap-4 lg:grid-cols-2">
         <Card title="오늘 복습해야 할 개념" sub="1일 → 3일 → 7일 → 14일 → 30일 간격">
@@ -305,6 +309,61 @@ function Home() {
       <ProfileForm key={JSON.stringify(st.profile)} />
       <Hint>모든 기록은 Supabase에 계정별로 저장되어 휴대폰·PC 어디서 접속해도 이어집니다. 문제와 설명은 사이트에 직접 작성된 문제은행이며, AI가 실시간으로 생성하지 않습니다.</Hint>
     </div>
+  )
+}
+
+function GptCard() {
+  const st = useStudy()
+  const { start, busy } = useStartStudy()
+  const [copied, setCopied] = useState(false)
+  const [show, setShow] = useState(false)
+  const today = todayKST()
+  const prompt = useMemo(() => buildGptPrompt(st.progress, st.attempts, today), [st.progress, st.attempts, today])
+  const ex = st.extra
+  const fresh = FRESH_GPT.length
+  return (
+    <Card
+      title={<span className="flex items-center gap-1.5"><Sparkles size={15} className="text-amber-500" />ChatGPT가 만든 문제</span>}
+      sub="ChatGPT에 요청문을 보내면 문제를 DB에 넣고, 여기서 바로 출제돼요 (API 비용 없음)"
+    >
+      <div className="grid grid-cols-3 gap-2 text-center text-xs">
+        <div className="rounded-lg bg-zinc-50 py-2 dark:bg-zinc-800/60"><div className="text-zinc-500">오늘 받은 문제</div><div className="text-lg font-semibold">{ex?.today ?? 0}</div></div>
+        <div className="rounded-lg bg-zinc-50 py-2 dark:bg-zinc-800/60"><div className="text-zinc-500">아직 안 푼 문제</div><div className="text-lg font-semibold">{fresh}</div></div>
+        <div className="rounded-lg bg-zinc-50 py-2 dark:bg-zinc-800/60"><div className="text-zinc-500">전체</div><div className="text-lg font-semibold">{ex?.added ?? 0}</div></div>
+      </div>
+      <div className="mt-3 grid gap-2 sm:grid-cols-2">
+        <button
+          className="btn-outline"
+          onClick={async () => {
+            try {
+              await navigator.clipboard.writeText(prompt)
+              setCopied(true)
+              setTimeout(() => setCopied(false), 2000)
+            } catch {
+              setShow(true)
+            }
+          }}
+        >
+          {copied ? <CheckCircle2 size={15} /> : <Copy size={15} />} {copied ? '복사됨 — ChatGPT에 붙여넣기' : 'ChatGPT 요청문 복사'}
+        </button>
+        <button className="btn-primary" disabled={busy || fresh === 0} onClick={() => start('gpt')}>
+          <Play size={15} /> 새 문제 풀기 ({fresh})
+        </button>
+      </div>
+      <button className="mt-2 text-xs text-zinc-500 underline" onClick={() => setShow((v) => !v)}>{show ? '요청문 닫기' : '요청문 보기'}</button>
+      {show && <pre className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap rounded-lg bg-zinc-100 p-3 text-[12px] dark:bg-zinc-800">{prompt}</pre>}
+      {ex && ex.invalid.length > 0 && (
+        <div className="mt-3 rounded-lg bg-amber-50 p-3 text-xs text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+          <div className="mb-1 font-semibold">형식이 맞지 않아 출제하지 않은 문제 {ex.invalid.length}개</div>
+          <ul className="space-y-0.5">
+            {ex.invalid.slice(0, 5).map((x) => (
+              <li key={x.id} className="truncate">· {x.reason} — {x.text}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+      <p className="mt-2 text-[11px] text-zinc-500">아직 안 푼 ChatGPT 문제는 '오늘의 공부'에도 자동으로 들어가고, 같은 유형 문제를 고를 때 먼저 나와요.</p>
+    </Card>
   )
 }
 

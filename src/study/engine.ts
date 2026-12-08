@@ -1,6 +1,6 @@
 // 적응형 학습 엔진 — 다음 학습 결정, 난이도 조절, 간격 복습(1·3·7·14·30일)
 import { addDays } from '../lib/date'
-import { CARDS, CARD_MAP, CONCEPT_MAP, CURRICULUM, QUESTION_MAP, type Question } from './content'
+import { CARDS, CARD_MAP, CONCEPT_MAP, CURRICULUM, FRESH_GPT, QUESTION_MAP, type Question } from './content'
 import type { AttemptMode, Block, BlockKind, SessionState, Step, StudyMode, StudyProgress } from './types'
 
 export const INTERVALS = [0, 1, 3, 7, 14, 30] // review_stage → 다음 복습까지 일수
@@ -291,6 +291,15 @@ export function buildPlan(mode: StudyMode, minutes: number, progress: ProgressMa
     case 'retry':
       if (retrySkill) add(block('weak', 5, [retrySkill]))
       break
+    case 'gpt':
+      break
+  }
+  if (mode === 'gpt') {
+    const ids = FRESH_GPT.slice(0, 20)
+    if (ids.length) blocks.push({ ...block('fresh', ids.length), qids: ids })
+  } else if (mode === 'daily' && FRESH_GPT.length) {
+    const ids = FRESH_GPT.slice(0, 10)
+    blocks.push({ ...block('fresh', ids.length), qids: ids })
   }
   if (!blocks.length && a.learnSkill) learn(5)
   return blocks
@@ -343,7 +352,8 @@ export function pickQuestion(skill: string, level: number, shown: string[], pref
     const pool = c.questions.filter((q) => q.level === l && !shown.includes(q.id))
     if (pool.length) {
       const pref = preferCard ? pool.filter((q) => q.card === preferCard) : []
-      return shuffle(pref.length ? pref : pool)[0]
+      const fresh = pool.filter((q) => FRESH_GPT.includes(q.id))
+      return shuffle(pref.length ? pref : fresh.length ? fresh : pool)[0]
     }
   }
   // 모두 봤으면 최근 3개를 제외하고 다시
@@ -404,6 +414,21 @@ export function advance(state: SessionState, progress: ProgressMap): Step | null
       if (q) return (state.current = qStep(skill, q, 'learn'))
       continue
     }
+    if (b.kind === 'fresh') {
+      const q = QUESTION_MAP.get(b.qids?.[idx] ?? '')
+      if (!q || state.shown.includes(q.id)) {
+        b.remaining -= 1
+        continue
+      }
+      const p = getP(progress, skillKey(q.skill), 'skill')
+      if (p.status === 'new' && !state.conceptShown.includes(q.skill)) {
+        state.conceptShown.push(q.skill)
+        state.totalSteps += 1
+        return (state.current = { t: 'concept', skill: q.skill })
+      }
+      b.remaining -= 1
+      return (state.current = qStep(q.skill, q, q.level === 4 ? 'practice' : p.status === 'new' ? 'learn' : 'weak'))
+    }
     b.remaining -= 1
     const skill = b.kind === 'review' ? b.skills[idx] : b.skills[idx % b.skills.length]
     if (!skill) continue
@@ -458,6 +483,7 @@ export function describePlan(blocks: Block[]): string[] {
     if (b.kind === 'weak') lines.push(`약점 보강: ${b.skills.map((s) => CONCEPT_MAP.get(s)?.title).join(', ')} (${b.total}문제)`)
     if (b.kind === 'practice') lines.push(`실전 유형 혼합 ${b.total}문제`)
     if (b.kind === 'mock') lines.push(`미니 모의고사 ${b.total}문제`)
+    if (b.kind === 'fresh') lines.push(`ChatGPT가 만든 새 문제 ${b.total}개`)
   }
   return lines
 }
@@ -470,4 +496,5 @@ export const MODE_INFO: Record<StudyMode, { label: string; minutes: number; desc
   m30: { label: '30분', minutes: 30, desc: '집중 학습' },
   m60: { label: '60분', minutes: 60, desc: '종합 학습' },
   retry: { label: '다시 풀기', minutes: 5, desc: '틀린 유형 집중' },
+  gpt: { label: 'ChatGPT 문제', minutes: 10, desc: 'ChatGPT가 만든 새 문제' },
 }

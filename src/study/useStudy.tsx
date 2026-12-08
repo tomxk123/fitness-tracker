@@ -4,6 +4,7 @@ import { useAuth } from '../hooks/useAuth'
 import { todayKST } from '../lib/date'
 import type { StudyAttempt, StudyProfile, StudyProgress, StudyRecord, StudySessionRow } from './types'
 import type { ProgressMap } from './engine'
+import { registerExtraQuestions, setFreshGpt, type ExtraResult, type ExtraRow } from './content'
 
 const DEFAULT_PROFILE: Omit<StudyProfile, 'user_id'> = {
   exam_name: '2027 경찰공무원(순경) 공채',
@@ -23,6 +24,7 @@ interface StudyCtx {
   attempts: StudyAttempt[] // 최근 120일
   totalAttempts: number
   records: StudyRecord[]
+  extra: ExtraResult | null // ChatGPT가 넣은 문제 등록 결과
   reload: () => Promise<void>
   setLocalProgress: (rows: StudyProgress[]) => void
   setLocalSession: (row: StudySessionRow) => void
@@ -51,6 +53,7 @@ export function StudyProvider({ children }: { children: ReactNode }) {
   const [attempts, setAttempts] = useState<StudyAttempt[]>([])
   const [totalAttempts, setTotalAttempts] = useState(0)
   const [records, setRecords] = useState<StudyRecord[]>([])
+  const [extra, setExtra] = useState<ExtraResult | null>(null)
   const [pendingWrites, setPending] = useState(0)
   const [writeError, setWriteError] = useState<string | null>(null)
   const queue = useRef<{ label: string; fn: () => Promise<unknown> }[]>([])
@@ -68,21 +71,30 @@ export function StudyProvider({ children }: { children: ReactNode }) {
       }
       setReady(true)
       const since = new Date(Date.now() - 120 * 86400000).toISOString()
-      const [prof, prog, sess, att, cnt, rec] = await Promise.all([
+      const [prof, prog, sess, att, cnt, rec, qs] = await Promise.all([
         supabase.from('study_profile').select('*').maybeSingle(),
         supabase.from('study_progress').select('*'),
         supabase.from('study_sessions').select('*').order('started_at', { ascending: false }).limit(400),
         supabase.from('study_attempts').select('*').gte('answered_at', since).order('answered_at', { ascending: true }).limit(5000),
         supabase.from('study_attempts').select('id', { count: 'exact', head: true }),
         supabase.from('study_records').select('*').order('recorded_on', { ascending: true }),
+        supabase.from('study_questions').select('id,skill_key,level,text,choices,answer,hint,why,ko,card,created_at').eq('active', true).order('created_at', { ascending: true }),
       ])
       const pr = check(prof) as StudyProfile | null
       if (pr) setProfile({ ...DEFAULT_PROFILE, ...pr })
       // 진행 중인 쓰기가 있으면 로컬 상태를 덮어쓰지 않음
+      // ChatGPT 문제: 형식 검사 후 출제 풀에 등록, 아직 안 푼 문제는 우선 출제
+      const attemptRows = check(att) as StudyAttempt[]
+      if (!qs.error) {
+        const res = registerExtraQuestions((qs.data ?? []) as ExtraRow[], todayKST())
+        const answered = new Set(attemptRows.map((a) => a.question_id))
+        setFreshGpt(((qs.data ?? []) as ExtraRow[]).map((r) => `gpt-${r.id}`).filter((id) => !answered.has(id) && !res.invalid.some((x) => `gpt-${x.id}` === id)))
+        setExtra(res)
+      }
       if (writingRef.current === 0) {
         setProgress(new Map((check(prog) as StudyProgress[]).map((p) => [p.key, { ...p, mastery: Number(p.mastery) }])))
         setSessions(check(sess) as StudySessionRow[])
-        setAttempts(check(att) as StudyAttempt[])
+        setAttempts(attemptRows)
         setTotalAttempts(cnt.count ?? 0)
       }
       setRecords(check(rec) as StudyRecord[])
@@ -107,7 +119,7 @@ export function StudyProvider({ children }: { children: ReactNode }) {
       t = setTimeout(() => load(), 800)
     }
     let ch = supabase.channel(`study-${user.id}`)
-    for (const table of ['study_progress', 'study_sessions', 'study_profile', 'study_records']) {
+    for (const table of ['study_progress', 'study_sessions', 'study_profile', 'study_records', 'study_questions']) {
       ch = ch.on('postgres_changes', { event: '*', schema: 'public', table }, trigger)
     }
     ch.subscribe()
@@ -169,6 +181,7 @@ export function StudyProvider({ children }: { children: ReactNode }) {
       attempts,
       totalAttempts,
       records,
+      extra,
       reload: load,
       setLocalProgress: (rows) =>
         setProgress((m) => {
@@ -194,7 +207,7 @@ export function StudyProvider({ children }: { children: ReactNode }) {
         setProfile(next)
       },
     }),
-    [ready, loading, error, profile, progress, sessions, attempts, totalAttempts, records, load, enqueue, pendingWrites, writeError, pump, user],
+    [ready, loading, error, profile, progress, sessions, attempts, totalAttempts, records, extra, load, enqueue, pendingWrites, writeError, pump, user],
   )
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
