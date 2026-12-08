@@ -19,6 +19,7 @@ import {
   weekStats,
 } from '../lib/domain'
 import { KIND_LABEL, RUN_TYPE_LABEL } from '../lib/types'
+import StudyQuickCard from '../study/StudyQuickCard'
 
 
 export default function Dashboard() {
@@ -48,6 +49,8 @@ export default function Dashboard() {
   return (
     <div className="space-y-4">
       <PageTitle title="대시보드" sub={fmtFull(today)} />
+
+      <StudyQuickCard />
 
       {noData && (
         <Card>

@@ -1,0 +1,227 @@
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { supabase } from '../lib/supabase'
+import { useAuth } from '../hooks/useAuth'
+import { todayKST } from '../lib/date'
+import type { StudyAttempt, StudyProfile, StudyProgress, StudyRecord, StudySessionRow } from './types'
+import type { ProgressMap } from './engine'
+
+const DEFAULT_PROFILE: Omit<StudyProfile, 'user_id'> = {
+  exam_name: '2027 경찰공무원(순경) 공채',
+  exam_date: null,
+  gtelp_target_score: 50,
+  gtelp_exam_date: null,
+  daily_goal_minutes: 20,
+}
+
+interface StudyCtx {
+  ready: boolean // study_* 테이블 존재 여부
+  loading: boolean
+  error: string | null
+  profile: Omit<StudyProfile, 'user_id'>
+  progress: ProgressMap
+  sessions: StudySessionRow[]
+  attempts: StudyAttempt[] // 최근 120일
+  totalAttempts: number
+  records: StudyRecord[]
+  reload: () => Promise<void>
+  setLocalProgress: (rows: StudyProgress[]) => void
+  setLocalSession: (row: StudySessionRow) => void
+  enqueue: (label: string, fn: () => Promise<unknown>) => void
+  pendingWrites: number
+  writeError: string | null
+  retryWrites: () => void
+  saveProfile: (p: Partial<StudyProfile>) => Promise<void>
+}
+
+const Ctx = createContext<StudyCtx | null>(null)
+
+function check<T>(r: { data: T; error: { message: string } | null }): T {
+  if (r.error) throw new Error(r.error.message)
+  return r.data
+}
+
+export function StudyProvider({ children }: { children: ReactNode }) {
+  const { user } = useAuth()
+  const [ready, setReady] = useState(false)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const [profile, setProfile] = useState(DEFAULT_PROFILE)
+  const [progress, setProgress] = useState<ProgressMap>(new Map())
+  const [sessions, setSessions] = useState<StudySessionRow[]>([])
+  const [attempts, setAttempts] = useState<StudyAttempt[]>([])
+  const [totalAttempts, setTotalAttempts] = useState(0)
+  const [records, setRecords] = useState<StudyRecord[]>([])
+  const [pendingWrites, setPending] = useState(0)
+  const [writeError, setWriteError] = useState<string | null>(null)
+  const queue = useRef<{ label: string; fn: () => Promise<unknown> }[]>([])
+  const running = useRef(false)
+  const writingRef = useRef(0)
+
+  const load = useCallback(async () => {
+    if (!user) return
+    try {
+      const probe = await supabase.from('study_progress').select('key').limit(1)
+      if (probe.error) {
+        setReady(false)
+        setLoading(false)
+        return
+      }
+      setReady(true)
+      const since = new Date(Date.now() - 120 * 86400000).toISOString()
+      const [prof, prog, sess, att, cnt, rec] = await Promise.all([
+        supabase.from('study_profile').select('*').maybeSingle(),
+        supabase.from('study_progress').select('*'),
+        supabase.from('study_sessions').select('*').order('started_at', { ascending: false }).limit(400),
+        supabase.from('study_attempts').select('*').gte('answered_at', since).order('answered_at', { ascending: true }).limit(5000),
+        supabase.from('study_attempts').select('id', { count: 'exact', head: true }),
+        supabase.from('study_records').select('*').order('recorded_on', { ascending: true }),
+      ])
+      const pr = check(prof) as StudyProfile | null
+      if (pr) setProfile({ ...DEFAULT_PROFILE, ...pr })
+      // 진행 중인 쓰기가 있으면 로컬 상태를 덮어쓰지 않음
+      if (writingRef.current === 0) {
+        setProgress(new Map((check(prog) as StudyProgress[]).map((p) => [p.key, { ...p, mastery: Number(p.mastery) }])))
+        setSessions(check(sess) as StudySessionRow[])
+        setAttempts(check(att) as StudyAttempt[])
+        setTotalAttempts(cnt.count ?? 0)
+      }
+      setRecords(check(rec) as StudyRecord[])
+      setError(null)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setLoading(false)
+    }
+  }, [user])
+
+  useEffect(() => {
+    load()
+  }, [load])
+
+  // 다른 기기에서 공부한 내용 반영: 실시간 + 탭 복귀 시 재조회
+  useEffect(() => {
+    if (!user || !ready) return
+    let t: ReturnType<typeof setTimeout> | undefined
+    const trigger = () => {
+      clearTimeout(t)
+      t = setTimeout(() => load(), 800)
+    }
+    let ch = supabase.channel(`study-${user.id}`)
+    for (const table of ['study_progress', 'study_sessions', 'study_profile', 'study_records']) {
+      ch = ch.on('postgres_changes', { event: '*', schema: 'public', table }, trigger)
+    }
+    ch.subscribe()
+    const onVis = () => document.visibilityState === 'visible' && trigger()
+    document.addEventListener('visibilitychange', onVis)
+    return () => {
+      clearTimeout(t)
+      supabase.removeChannel(ch)
+      document.removeEventListener('visibilitychange', onVis)
+    }
+  }, [user, ready, load])
+
+  const pump = useCallback(async () => {
+    if (running.current) return
+    running.current = true
+    while (queue.current.length) {
+      const job = queue.current[0]
+      try {
+        await job.fn()
+        queue.current.shift()
+        writingRef.current = queue.current.length
+        setPending(queue.current.length)
+        setWriteError(null)
+      } catch (e) {
+        setWriteError(`${job.label} 저장 실패: ${e instanceof Error ? e.message : String(e)}`)
+        break
+      }
+    }
+    running.current = false
+  }, [])
+
+  const enqueue = useCallback(
+    (label: string, fn: () => Promise<unknown>) => {
+      queue.current.push({ label, fn })
+      writingRef.current = queue.current.length
+      setPending(queue.current.length)
+      pump()
+    },
+    [pump],
+  )
+
+  // 저장 대기 중 창을 닫으려 하면 경고
+  useEffect(() => {
+    const h = (e: BeforeUnloadEvent) => {
+      if (queue.current.length) e.preventDefault()
+    }
+    window.addEventListener('beforeunload', h)
+    return () => window.removeEventListener('beforeunload', h)
+  }, [])
+
+  const value = useMemo<StudyCtx>(
+    () => ({
+      ready,
+      loading,
+      error,
+      profile,
+      progress,
+      sessions,
+      attempts,
+      totalAttempts,
+      records,
+      reload: load,
+      setLocalProgress: (rows) =>
+        setProgress((m) => {
+          const n = new Map(m)
+          for (const r of rows) n.set(r.key, r)
+          return n
+        }),
+      setLocalSession: (row) =>
+        setSessions((list) => {
+          const i = list.findIndex((s) => s.id === row.id)
+          if (i < 0) return [row, ...list]
+          const n = [...list]
+          n[i] = row
+          return n
+        }),
+      enqueue,
+      pendingWrites,
+      writeError,
+      retryWrites: () => pump(),
+      saveProfile: async (p) => {
+        const next = { ...profile, ...p }
+        check(await supabase.from('study_profile').upsert({ ...next, user_id: user!.id, updated_at: new Date().toISOString() }, { onConflict: 'user_id' }))
+        setProfile(next)
+      },
+    }),
+    [ready, loading, error, profile, progress, sessions, attempts, totalAttempts, records, load, enqueue, pendingWrites, writeError, pump, user],
+  )
+
+  return <Ctx.Provider value={value}>{children}</Ctx.Provider>
+}
+
+// eslint-disable-next-line react-refresh/only-export-components
+export function useStudy() {
+  const c = useContext(Ctx)
+  if (!c) throw new Error('StudyProvider 필요')
+  return c
+}
+
+// eslint-disable-next-line react-refresh/only-export-components
+export const studyApi = {
+  async createSession(row: Omit<StudySessionRow, 'id' | 'started_at' | 'last_active_at' | 'ended_at'>): Promise<StudySessionRow> {
+    return check(await supabase.from('study_sessions').insert(row).select('*').single()) as StudySessionRow
+  },
+  async updateSession(id: string, patch: Partial<StudySessionRow>) {
+    check(await supabase.from('study_sessions').update(patch).eq('id', id))
+  },
+  async insertAttempt(a: StudyAttempt) {
+    check(await supabase.from('study_attempts').insert(a))
+  },
+  async upsertProgress(rows: StudyProgress[]) {
+    if (!rows.length) return
+    const clean = rows.map(({ id: _id, ...r }) => ({ ...r, updated_at: new Date().toISOString() }))
+    check(await supabase.from('study_progress').upsert(clean, { onConflict: 'user_id,key' }))
+  },
+  today: todayKST,
+}

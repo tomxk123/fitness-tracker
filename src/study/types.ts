@@ -1,0 +1,119 @@
+// study_* 테이블 행 타입 (supabase/03_study_schema.sql)
+
+export type StudyMode = 'daily' | 'm3' | 'm5' | 'm10' | 'm30' | 'm60' | 'retry'
+export type AttemptMode = 'learn' | 'review' | 'weak' | 'practice' | 'mock' | 'card'
+export type ProgressStatus = 'new' | 'learning' | 'reviewing' | 'mastered'
+
+export interface StudyProfile {
+  user_id: string
+  exam_name: string
+  exam_date: string | null
+  gtelp_target_score: number
+  gtelp_exam_date: string | null
+  daily_goal_minutes: number
+}
+
+export interface StudyProgress {
+  id?: string
+  key: string
+  kind: 'skill' | 'card'
+  subject: string
+  level: number
+  mastery: number
+  basic_attempts: number
+  basic_correct: number
+  exam_attempts: number
+  exam_correct: number
+  hint_count: number
+  streak: number
+  wrong_streak: number
+  review_stage: number
+  next_review_on: string | null
+  retention_checks: number
+  retention_correct: number
+  weak: boolean
+  status: ProgressStatus
+  introduced_at: string | null
+  last_seen_at: string | null
+}
+
+export interface StudySessionRow {
+  id: string
+  study_date: string
+  mode: StudyMode
+  planned_minutes: number | null
+  active_seconds: number
+  status: 'active' | 'completed' | 'abandoned'
+  state: SessionState | Record<string, never>
+  answered: number
+  correct: number
+  started_at: string
+  last_active_at: string
+  ended_at: string | null
+}
+
+export interface StudyAttempt {
+  id?: string
+  session_id: string | null
+  study_date: string
+  answered_at?: string
+  subject: string
+  skill_key: string
+  question_id: string
+  card_key: string | null
+  mode: AttemptMode
+  level: number | null
+  choice_count: number | null
+  selected: string | null
+  correct: boolean
+  used_hint: boolean
+  time_ms: number | null
+}
+
+export interface StudyRecord {
+  id: string
+  recorded_on: string
+  subject: string
+  category: string
+  label: string | null
+  attempts: number | null
+  correct: number | null
+  score: number | null
+  notes: string | null
+}
+
+/* 세션 진행 상태 (study_sessions.state 에 저장 → 이어하기) */
+
+export type BlockKind = 'cards' | 'review' | 'learn' | 'weak' | 'practice' | 'mock'
+
+export interface Block {
+  kind: BlockKind
+  skills: string[]
+  cards: string[]
+  remaining: number
+  total: number
+}
+
+export type Step =
+  | { t: 'concept'; skill: string }
+  | { t: 'recap'; skill: string }
+  | { t: 'q'; skill: string; qid: string; mode: AttemptMode; order: string[]; hintAllowed: boolean }
+  | { t: 'card'; card: string; order: string[] }
+
+export interface SessionState {
+  v: 1
+  blocks: Block[]
+  current: Step | null
+  answeredStep: { selected: string; correct: boolean; usedHint: boolean } | null
+  totalSteps: number
+  doneSteps: number
+  shown: string[]
+  conceptShown: string[]
+  retries: { skill: string; level: number; card?: string; mode: AttemptMode }[]
+  retryCount: Record<string, number>
+  recapQueue: string[]
+  reviewed: string[]
+  log: { id: string; skill: string; correct: boolean; mode: AttemptMode }[]
+  before: Record<string, { level: number; score: number }>
+  finished: boolean
+}

@@ -1,6 +1,7 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { AuthProvider, useAuth } from './hooks/useAuth'
 import { DataProvider } from './hooks/useData'
+import { StudyProvider } from './study/useStudy'
 import { supabaseConfigured } from './lib/supabase'
 import Layout from './components/Layout'
 import Login from './pages/Login'
@@ -14,6 +15,9 @@ const Overload = lazy(() => import('./pages/Overload'))
 const Running = lazy(() => import('./pages/Running'))
 const Body = lazy(() => import('./pages/Body'))
 const Settings = lazy(() => import('./pages/Settings'))
+const StudyHome = lazy(() => import('./study/StudyHome'))
+const StudySession = lazy(() => import('./study/StudySession'))
+const StudyNotes = lazy(() => import('./study/StudyNotes'))
 
 function Gate() {
   const { user, loading } = useAuth()
@@ -21,6 +25,7 @@ function Gate() {
   if (!user) return <Login />
   return (
     <DataProvider>
+      <StudyProvider>
       <Suspense fallback={<div className="p-8 text-center text-sm text-zinc-500">불러오는 중…</div>}>
       <Routes>
         <Route element={<Layout />}>
@@ -31,10 +36,14 @@ function Gate() {
           <Route path="running" element={<Running />} />
           <Route path="body" element={<Body />} />
           <Route path="settings" element={<Settings />} />
+          <Route path="study" element={<StudyHome />} />
+          <Route path="study/session/:id" element={<StudySession />} />
+          <Route path="study/notes" element={<StudyNotes />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>
       </Suspense>
+      </StudyProvider>
     </DataProvider>
   )
 }
