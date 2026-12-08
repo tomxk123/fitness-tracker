@@ -43,9 +43,11 @@ export function useStartStudy() {
         state.title = `${skillOpts?.gptOnly ? 'ChatGPT 문제' : '유형 학습'} · ${CONCEPT_MAP.get(retrySkill!)?.title}`
         state.focusSkill = retrySkill
       }
+      if (mode === 'gpt') state.title = MODE_INFO.gpt.label
       const row = await studyApi.createSession({
         study_date: today,
-        mode,
+        // 'gpt' 는 예전 설정 SQL의 mode 제약에 없을 수 있어 'retry' 로 저장 (화면 이름은 state.title)
+        mode: mode === 'gpt' ? 'retry' : mode,
         planned_minutes: minutes,
         active_seconds: 0,
         status: 'active',
