@@ -15,6 +15,8 @@ import type { SessionState, StudyMode } from './types'
 import SETUP_SQL from '../../supabase/study_setup_all.sql?raw'
 import { buildGptPrompt } from './gptPrompt'
 import SkillPicker from './SkillPicker'
+import { useMockSessions } from './MockHome'
+import { ClipboardCheck } from 'lucide-react'
 import { FRESH_GPT } from './content'
 
 export default function StudyHome() {
@@ -116,6 +118,8 @@ function Home() {
           </div>
         </Card>
       </div>
+
+      <MockEntry />
 
       {/* 핵심 지표 */}
       <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
@@ -279,6 +283,29 @@ function Home() {
       <ProfileForm key={JSON.stringify(st.profile)} />
       <Hint>모든 기록은 Supabase에 계정별로 저장되어 휴대폰·PC 어디서 접속해도 이어집니다. 문제와 설명은 사이트에 직접 작성된 문제은행이며, AI가 실시간으로 생성하지 않습니다.</Hint>
     </div>
+  )
+}
+
+function MockEntry() {
+  const st = useStudy()
+  const mocks = useMockSessions()
+  const done = mocks.filter((m) => m.state.submittedAt).sort((a, b) => a.state.submittedAt!.localeCompare(b.state.submittedAt!))
+  const last = done.at(-1)?.state.result
+  const open = mocks.find((m) => !m.state.submittedAt)
+  const batches = st.extra?.mockBatches ?? []
+  const untaken = batches.filter((b) => !done.some((m) => m.state.batch === b.batch)).length
+  return (
+    <Link to={open ? `/study/mock/${open.id}` : '/study/mock'} className="card flex items-center gap-3 p-4 transition-colors hover:border-zinc-400 dark:hover:border-zinc-600">
+      <ClipboardCheck size={26} className="shrink-0 text-zinc-700 dark:text-zinc-300" />
+      <div className="min-w-0 flex-1">
+        <div className="font-semibold">G-TELP 실전 모의고사</div>
+        <div className="truncate text-xs text-zinc-500">
+          {open ? '진행 중인 모의고사가 있어요 — 이어서 풀기' : `문법 26문항 · 20분 · 회차 ${batches.length}개${untaken ? ` (미응시 ${untaken})` : ''}`}
+          {last && ` · 최근 ${last.score}점 (${last.correct}/${last.total})`}
+        </div>
+      </div>
+      <span className="btn-primary pointer-events-none shrink-0">{open ? '이어서' : '시작'}</span>
+    </Link>
   )
 }
 

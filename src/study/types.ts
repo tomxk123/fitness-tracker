@@ -44,7 +44,7 @@ export interface StudySessionRow {
   planned_minutes: number | null
   active_seconds: number
   status: 'active' | 'completed' | 'abandoned'
-  state: SessionState | Record<string, never>
+  state: SessionState | MockState | Record<string, never>
   answered: number
   correct: number
   started_at: string
@@ -121,3 +121,29 @@ export interface SessionState {
   title?: string // 화면에 보일 세션 이름 (유형 선택 학습 등)
   focusSkill?: string
 }
+
+/* 실전 모의고사 세션 상태 (study_sessions.state, v = 'mock') */
+export interface MockResult {
+  correct: number
+  total: number
+  answered: number
+  score: number // 문법 환산 점수 = 정답 수 ÷ 문항 수 × 100
+  bySkill: Record<string, { correct: number; total: number }>
+  usedSeconds: number
+}
+
+export interface MockState {
+  v: 'mock'
+  batch: string
+  qids: string[]
+  orders: Record<string, string[]>
+  answers: Record<string, string>
+  flagged: string[]
+  current: number
+  startedAt: string
+  durationSec: number
+  submittedAt: string | null
+  result: MockResult | null
+}
+
+export const isMockState = (s: unknown): s is MockState => !!s && typeof s === 'object' && (s as MockState).v === 'mock'

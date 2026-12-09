@@ -537,6 +537,18 @@ export interface ExtraRow {
   ko: string | null
   card: string | null
   created_at: string
+  batch?: string | null
+}
+
+/** 레벨 4 문제가 이만큼 이상 모인 배치는 '모의고사'로 취급 (응시 전에는 일반 학습에 섞지 않음) */
+export const MOCK_MIN = 20
+export const MOCK_SIZE = 26
+
+export interface MockBatch {
+  batch: string
+  qids: string[] // 형식 검사를 통과한 레벨 4 문제
+  createdAt: string
+  taken: boolean
 }
 
 export interface ExtraResult {
@@ -544,13 +556,17 @@ export interface ExtraResult {
   bySkill: Record<string, number>
   today: number
   invalid: { id: string; reason: string; text: string }[]
+  mockBatches: MockBatch[]
+  heldBack: Set<string> // 아직 응시 전인 모의고사 문제 (일반 학습 제외)
 }
 
 /** DB 문제를 검사해 출제 풀에 넣음. 형식이 맞지 않는 문제는 출제하지 않고 목록으로 돌려줌 */
-export function registerExtraQuestions(rows: ExtraRow[], today: string): ExtraResult {
+export function registerExtraQuestions(rows: ExtraRow[], today: string, takenBatches: Set<string> = new Set()): ExtraResult {
   for (const c of CURRICULUM) c.questions = c.questions.filter((q) => q.source !== 'gpt')
   for (const id of [...QUESTION_MAP.keys()]) if (id.startsWith('gpt-')) QUESTION_MAP.delete(id)
-  const res: ExtraResult = { added: 0, bySkill: {}, today: 0, invalid: [] }
+  const res: ExtraResult = { added: 0, bySkill: {}, today: 0, invalid: [], mockBatches: [], heldBack: new Set() }
+  const byBatch = new Map<string, { qids: string[]; createdAt: string }>()
+  const pending: { q: Question; c: Concept; batch: string | null }[] = []
   for (const r of rows) {
     const c = CONCEPT_MAP.get(r.skill_key)
     const choices = Array.isArray(r.choices) ? r.choices.map((x) => String(x).trim()) : []
@@ -576,12 +592,26 @@ export function registerExtraQuestions(rows: ExtraRow[], today: string): ExtraRe
       card: r.card && CARD_MAP.has(r.card) ? r.card : undefined,
       source: 'gpt',
     }
-    c.questions.push(q)
     QUESTION_MAP.set(q.id, { ...q, skill: c.key })
+    if (r.level === 4 && r.batch) {
+      const b = byBatch.get(r.batch) ?? { qids: [], createdAt: r.created_at }
+      b.qids.push(q.id)
+      byBatch.set(r.batch, b)
+    }
+    pending.push({ q, c, batch: r.batch ?? null })
     res.added += 1
     res.bySkill[c.key] = (res.bySkill[c.key] ?? 0) + 1
     if (kstDateStr(new Date(r.created_at)) === today) res.today += 1
   }
+  // 모의고사 배치 판별 → 응시 전이면 일반 학습 풀에서 제외 (미리 풀어 버리지 않게)
+  for (const [batch, b] of byBatch) {
+    if (b.qids.length < MOCK_MIN) continue
+    const taken = takenBatches.has(batch)
+    res.mockBatches.push({ batch, qids: b.qids, createdAt: b.createdAt, taken })
+    if (!taken) for (const id of b.qids) res.heldBack.add(id)
+  }
+  res.mockBatches.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+  for (const { q, c } of pending) if (!res.heldBack.has(q.id)) c.questions.push(q)
   return res
 }
 

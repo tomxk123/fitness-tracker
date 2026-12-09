@@ -18,6 +18,8 @@ const Settings = lazy(() => import('./pages/Settings'))
 const StudyHome = lazy(() => import('./study/StudyHome'))
 const StudySession = lazy(() => import('./study/StudySession'))
 const StudyNotes = lazy(() => import('./study/StudyNotes'))
+const MockHome = lazy(() => import('./study/MockHome'))
+const MockExam = lazy(() => import('./study/MockExam'))
 
 function Gate() {
   const { user, loading } = useAuth()
@@ -39,6 +41,8 @@ function Gate() {
           <Route path="study" element={<StudyHome />} />
           <Route path="study/session/:id" element={<StudySession />} />
           <Route path="study/notes" element={<StudyNotes />} />
+          <Route path="study/mock" element={<MockHome />} />
+          <Route path="study/mock/:id" element={<MockExam />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, Navigate, useNavigate, useParams } from 'react-router-dom'
 import { ArrowRight, CheckCircle2, Lightbulb, X, XCircle, BookOpen, RotateCcw, TrendingUp, TrendingDown } from 'lucide-react'
 import { addDays, fmtMD, todayKST } from '../lib/date'
 import { Badge, Progress, cx } from '../components/ui'
@@ -7,7 +7,7 @@ import { CARDS, CARD_MAP, CONCEPT_MAP, LEVEL_LABEL, QUESTION_MAP, markAnswered }
 import { MODE_INFO, advance, analyze, applyAnswer, blankProgress, cardKey, getP, recordInSession, skillKey, skillScore, type AnswerEffect } from './engine'
 import { studyApi, useStudy } from './useStudy'
 import { useStartStudy } from './useStartStudy'
-import type { SessionState, Step, StudyProgress, StudySessionRow } from './types'
+import { isMockState, type SessionState, type Step, type StudyProgress, type StudySessionRow } from './types'
 import { fmtHM } from './stats'
 
 const IDLE_MS = 90_000
@@ -24,6 +24,7 @@ export default function StudySession() {
       </div>
     )
   }
+  if (isMockState(row.state)) return <Navigate to={`/study/mock/${row.id}`} replace />
   return <Runner key={row.id} row={row} />
 }
 

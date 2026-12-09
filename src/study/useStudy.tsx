@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../hooks/useAuth'
 import { todayKST } from '../lib/date'
-import type { StudyAttempt, StudyProfile, StudyProgress, StudyRecord, StudySessionRow } from './types'
+import { isMockState, type MockState, type StudyAttempt, type StudyProfile, type StudyProgress, type StudyRecord, type StudySessionRow } from './types'
 import type { ProgressMap } from './engine'
 import { registerExtraQuestions, setAnswered, setFreshGpt, type ExtraResult, type ExtraRow } from './content'
 
@@ -78,7 +78,7 @@ export function StudyProvider({ children }: { children: ReactNode }) {
         supabase.from('study_attempts').select('*').gte('answered_at', since).order('answered_at', { ascending: true }).limit(5000),
         supabase.from('study_attempts').select('id', { count: 'exact', head: true }),
         supabase.from('study_records').select('*').order('recorded_on', { ascending: true }),
-        supabase.from('study_questions').select('id,skill_key,level,text,choices,answer,hint,why,ko,card,created_at').eq('active', true).order('created_at', { ascending: true }),
+        supabase.from('study_questions').select('id,skill_key,level,text,choices,answer,hint,why,ko,card,created_at,batch').eq('active', true).order('created_at', { ascending: true }),
       ])
       const pr = check(prof) as StudyProfile | null
       if (pr) setProfile({ ...DEFAULT_PROFILE, ...pr })
@@ -87,9 +87,11 @@ export function StudyProvider({ children }: { children: ReactNode }) {
       const attemptRows = check(att) as StudyAttempt[]
       setAnswered(attemptRows.map((a) => a.question_id))
       if (!qs.error) {
-        const res = registerExtraQuestions((qs.data ?? []) as ExtraRow[], todayKST())
+        // 이미 응시(제출)한 모의고사 배치는 일반 학습에도 사용
+        const taken = new Set((check(sess) as StudySessionRow[]).filter((x) => isMockState(x.state) && x.state.submittedAt).map((x) => (x.state as MockState).batch))
+        const res = registerExtraQuestions((qs.data ?? []) as ExtraRow[], todayKST(), taken)
         const answered = new Set(attemptRows.map((a) => a.question_id))
-        setFreshGpt(((qs.data ?? []) as ExtraRow[]).map((r) => `gpt-${r.id}`).filter((id) => !answered.has(id) && !res.invalid.some((x) => `gpt-${x.id}` === id)))
+        setFreshGpt(((qs.data ?? []) as ExtraRow[]).map((r) => `gpt-${r.id}`).filter((id) => !answered.has(id) && !res.heldBack.has(id) && !res.invalid.some((x) => `gpt-${x.id}` === id)))
         setExtra(res)
       }
       if (writingRef.current === 0) {
@@ -228,6 +230,9 @@ export const studyApi = {
   },
   async updateSession(id: string, patch: Partial<StudySessionRow>) {
     check(await supabase.from('study_sessions').update(patch).eq('id', id))
+  },
+  async insertAttempts(rows: StudyAttempt[]) {
+    if (rows.length) check(await supabase.from('study_attempts').insert(rows))
   },
   async insertAttempt(a: StudyAttempt) {
     check(await supabase.from('study_attempts').insert(a))
