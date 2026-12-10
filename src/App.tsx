@@ -21,6 +21,8 @@ const StudyNotes = lazy(() => import('./study/StudyNotes'))
 const MockHome = lazy(() => import('./study/MockHome'))
 const MockExam = lazy(() => import('./study/MockExam'))
 const StudyPlan = lazy(() => import('./study/StudyPlan'))
+// 시험 계획 자동 재계산 (사이트 접속 시) — 별도 청크로 불러옴
+const PlanAutoRecalc = lazy(() => import('./study/planHooks').then((m) => ({ default: m.PlanAutoRecalc })))
 const AiRoot = lazy(() => import('./ai/AiRoot'))
 const AiHome = lazy(() => import('./ai/AiHome'))
 const AiLesson = lazy(() => import('./ai/AiLesson'))
@@ -35,6 +37,9 @@ function Gate() {
   return (
     <DataProvider>
       <StudyProvider>
+      <Suspense fallback={null}>
+        <PlanAutoRecalc />
+      </Suspense>
       <Suspense fallback={<div className="p-8 text-center text-sm text-zinc-500">불러오는 중…</div>}>
       <Routes>
         <Route element={<Layout />}>

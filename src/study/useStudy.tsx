@@ -4,7 +4,7 @@ import { useAuth } from '../hooks/useAuth'
 import { todayKST } from '../lib/date'
 import { isMockState, type MockState, type StudyAttempt, type StudyProfile, type StudyProgress, type StudyRecord, type StudySessionRow } from './types'
 import type { ProgressMap } from './engine'
-import type { PlanDayRow, StudyGoal } from './goals'
+import type { DailyPlan, PlanSettings, PlanTask, StudyExam } from './goals'
 import { registerExtraQuestions, setAnswered, setFreshGpt, type ExtraResult, type ExtraRow } from './content'
 
 const DEFAULT_PROFILE: Omit<StudyProfile, 'user_id'> = {
@@ -26,11 +26,16 @@ interface StudyCtx {
   totalAttempts: number
   records: StudyRecord[]
   extra: ExtraResult | null // ChatGPT가 넣은 문제 등록 결과
-  goalsReady: boolean // study_goals · study_plan_days 테이블 존재 여부
-  goals: StudyGoal[]
-  planDays: PlanDayRow[]
-  setLocalGoal: (g: StudyGoal | { id: string; deleted: true }) => void
-  setLocalPlanDay: (row: PlanDayRow) => void
+  planReady: boolean // study_exams 등 계획 테이블 존재 여부 (07 SQL)
+  exams: StudyExam[]
+  planSettings: PlanSettings[]
+  dailyPlans: DailyPlan[]
+  planTasks: PlanTask[]
+  reloadPlan: () => Promise<void>
+  setLocalTask: (t: PlanTask) => void
+  setLocalExam: (g: StudyExam | { id: string; deleted: true }) => void
+  recalcSignal: number // 값이 바뀌면 자동 계획이 다시 계산됨
+  requestRecalc: () => void
   addLocalRecord: (r: StudyRecord) => void
   reload: () => Promise<void>
   setLocalProgress: (rows: StudyProgress[]) => void
@@ -43,6 +48,22 @@ interface StudyCtx {
 }
 
 const Ctx = createContext<StudyCtx | null>(null)
+
+const num = (v: unknown) => (v == null ? null : Number(v))
+export const normExam = (g: StudyExam): StudyExam => ({ ...g, target_score: num(g.target_score), stretch_score: num(g.stretch_score), max_score: Number(g.max_score), result_score: num(g.result_score), result_sections: g.result_sections ?? {} })
+
+/** 시험 목표·계획 (최근 60일~) — 07 SQL 실행 전이면 null */
+async function loadPlanData(): Promise<{ exams: StudyExam[]; settings: PlanSettings[]; plans: DailyPlan[]; tasks: PlanTask[] } | null> {
+  const since = new Date(Date.now() - 60 * 86400000).toISOString().slice(0, 10)
+  const [ex, st, pl, tk] = await Promise.all([
+    supabase.from('study_exams').select('*').order('exam_date', { ascending: true }),
+    supabase.from('study_plan_settings').select('*'),
+    supabase.from('study_daily_plans').select('*').gte('plan_date', since).order('plan_date', { ascending: true }),
+    supabase.from('study_plan_tasks').select('*').gte('plan_date', since).order('plan_date', { ascending: true }).order('seq', { ascending: true }),
+  ])
+  if (ex.error || st.error || pl.error || tk.error) return null
+  return { exams: (ex.data as StudyExam[]).map(normExam), settings: st.data as PlanSettings[], plans: pl.data as DailyPlan[], tasks: tk.data as PlanTask[] }
+}
 
 function check<T>(r: { data: T; error: { message: string } | null }): T {
   if (r.error) throw new Error(r.error.message)
@@ -61,9 +82,12 @@ export function StudyProvider({ children }: { children: ReactNode }) {
   const [totalAttempts, setTotalAttempts] = useState(0)
   const [records, setRecords] = useState<StudyRecord[]>([])
   const [extra, setExtra] = useState<ExtraResult | null>(null)
-  const [goalsReady, setGoalsReady] = useState(false)
-  const [goals, setGoals] = useState<StudyGoal[]>([])
-  const [planDays, setPlanDays] = useState<PlanDayRow[]>([])
+  const [planReady, setPlanReady] = useState(false)
+  const [exams, setExams] = useState<StudyExam[]>([])
+  const [planSettings, setPlanSettings] = useState<PlanSettings[]>([])
+  const [dailyPlans, setDailyPlans] = useState<DailyPlan[]>([])
+  const [planTasks, setPlanTasks] = useState<PlanTask[]>([])
+  const [recalcSignal, setRecalcSignal] = useState(0)
   const [pendingWrites, setPending] = useState(0)
   const [writeError, setWriteError] = useState<string | null>(null)
   const queue = useRef<{ label: string; fn: () => Promise<unknown> }[]>([])
@@ -89,13 +113,18 @@ export function StudyProvider({ children }: { children: ReactNode }) {
         supabase.from('study_attempts').select('id', { count: 'exact', head: true }),
         supabase.from('study_records').select('*').order('recorded_on', { ascending: true }),
         supabase.from('study_questions').select('id,skill_key,level,text,choices,answer,hint,why,ko,card,created_at,batch').eq('active', true).order('created_at', { ascending: true }),
-        supabase.from('study_goals').select('*').order('exam_date', { ascending: true }),
-        supabase.from('study_plan_days').select('*').gte('plan_date', new Date(Date.now() - 120 * 86400000).toISOString().slice(0, 10)).order('plan_date', { ascending: true }),
+        loadPlanData(),
+        Promise.resolve(null),
       ])
-      // 시험 목표 테이블은 07 SQL 실행 전이면 없음 → 목표 기능만 설정 안내
-      setGoalsReady(!gl.error)
-      if (!gl.error) setGoals((gl.data ?? []).map((g) => ({ ...g, target_score: g.target_score == null ? null : Number(g.target_score), stretch_score: g.stretch_score == null ? null : Number(g.stretch_score), max_score: Number(g.max_score), result_score: g.result_score == null ? null : Number(g.result_score) })) as StudyGoal[])
-      if (!pd.error && writingRef.current === 0) setPlanDays((pd.data ?? []) as PlanDayRow[])
+      void pd
+      // 계획 테이블은 07 SQL 실행 전이면 없음 → 계획 기능만 설정 안내
+      setPlanReady(!!gl)
+      if (gl) {
+        setExams(gl.exams)
+        setPlanSettings(gl.settings)
+        setDailyPlans(gl.plans)
+        setPlanTasks(gl.tasks)
+      }
       const pr = check(prof) as StudyProfile | null
       if (pr) setProfile({ ...DEFAULT_PROFILE, ...pr })
       // 진행 중인 쓰기가 있으면 로컬 상태를 덮어쓰지 않음
@@ -138,7 +167,7 @@ export function StudyProvider({ children }: { children: ReactNode }) {
       t = setTimeout(() => load(), 800)
     }
     let ch = supabase.channel(`study-${user.id}`)
-    for (const table of ['study_progress', 'study_sessions', 'study_profile', 'study_records', 'study_questions', 'study_goals', 'study_plan_days']) {
+    for (const table of ['study_progress', 'study_sessions', 'study_profile', 'study_records', 'study_questions', 'study_exams', 'study_plan_settings', 'study_daily_plans', 'study_plan_tasks']) {
       ch = ch.on('postgres_changes', { event: '*', schema: 'public', table }, trigger)
     }
     ch.subscribe()
@@ -201,21 +230,30 @@ export function StudyProvider({ children }: { children: ReactNode }) {
       totalAttempts,
       records,
       extra,
-      goalsReady,
-      goals,
-      planDays,
-      setLocalGoal: (g) =>
-        setGoals((list) => {
+      planReady,
+      exams,
+      planSettings,
+      dailyPlans,
+      planTasks,
+      reloadPlan: async () => {
+        const d = await loadPlanData()
+        if (!d) return
+        setPlanReady(true)
+        setExams(d.exams)
+        setPlanSettings(d.settings)
+        setDailyPlans(d.plans)
+        setPlanTasks(d.tasks)
+      },
+      setLocalTask: (t) => setPlanTasks((list) => list.map((x) => (x.id === t.id ? t : x))),
+      setLocalExam: (g) =>
+        setExams((list) => {
           if ('deleted' in g) return list.filter((x) => x.id !== g.id)
           const i = list.findIndex((x) => x.id === g.id)
           const n = i < 0 ? [...list, g] : list.map((x) => (x.id === g.id ? g : x))
           return n.sort((a, b) => a.exam_date.localeCompare(b.exam_date))
         }),
-      setLocalPlanDay: (row) =>
-        setPlanDays((list) => {
-          const i = list.findIndex((x) => x.goal_id === row.goal_id && x.plan_date === row.plan_date)
-          return i < 0 ? [...list, row] : list.map((x, j) => (j === i ? row : x))
-        }),
+      recalcSignal,
+      requestRecalc: () => setRecalcSignal((n) => n + 1),
       addLocalRecord: (r) => setRecords((list) => [...list, r]),
       reload: load,
       setLocalProgress: (rows) =>
@@ -242,7 +280,7 @@ export function StudyProvider({ children }: { children: ReactNode }) {
         setProfile(next)
       },
     }),
-    [ready, loading, error, profile, progress, sessions, attempts, totalAttempts, records, extra, goalsReady, goals, planDays, load, enqueue, pendingWrites, writeError, pump, user],
+    [ready, loading, error, profile, progress, sessions, attempts, totalAttempts, records, extra, planReady, exams, planSettings, dailyPlans, planTasks, recalcSignal, load, enqueue, pendingWrites, writeError, pump, user],
   )
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
@@ -274,18 +312,30 @@ export const studyApi = {
     const clean = rows.map(({ id: _id, ...r }) => ({ ...r, updated_at: new Date().toISOString() }))
     check(await supabase.from('study_progress').upsert(clean, { onConflict: 'user_id,key' }))
   },
-  async saveGoal(g: Partial<StudyGoal> & { id?: string }): Promise<StudyGoal> {
-    const { id, created_at: _c, ...rest } = g
+  async saveExam(g: Partial<StudyExam> & { id?: string }): Promise<StudyExam> {
+    const { id, created_at: _c, updated_at: _u, ...rest } = g
     const row = { ...rest, updated_at: new Date().toISOString() }
-    const r = id ? await supabase.from('study_goals').update(row).eq('id', id).select('*').single() : await supabase.from('study_goals').insert(row).select('*').single()
-    return check(r) as StudyGoal
+    const r = id ? await supabase.from('study_exams').update(row).eq('id', id).select('*').single() : await supabase.from('study_exams').insert(row).select('*').single()
+    return normExam(check(r) as StudyExam)
   },
-  async deleteGoal(id: string) {
-    check(await supabase.from('study_goals').delete().eq('id', id))
+  async deleteExam(id: string) {
+    check(await supabase.from('study_exams').delete().eq('id', id))
   },
-  async upsertPlanDay(row: PlanDayRow) {
-    const { id: _id, ...r } = row
-    check(await supabase.from('study_plan_days').upsert({ ...r, updated_at: new Date().toISOString() }, { onConflict: 'user_id,goal_id,plan_date' }))
+  async saveSettings(s: Partial<PlanSettings> & { exam_id: string }) {
+    const { id: _id, ...rest } = s
+    check(await supabase.from('study_plan_settings').upsert({ ...rest, updated_at: new Date().toISOString() }, { onConflict: 'user_id,exam_id' }))
+  },
+  async updateTask(id: string, patch: Partial<PlanTask>) {
+    check(await supabase.from('study_plan_tasks').update({ ...patch, updated_at: new Date().toISOString() }).eq('id', id))
+  },
+  async insertTask(t: Omit<PlanTask, 'id'>) {
+    return check(await supabase.from('study_plan_tasks').insert(t).select('*').single()) as PlanTask
+  },
+  async deleteTask(id: string) {
+    check(await supabase.from('study_plan_tasks').delete().eq('id', id))
+  },
+  async updatePlan(id: string, patch: Partial<DailyPlan>) {
+    check(await supabase.from('study_daily_plans').update({ ...patch, updated_at: new Date().toISOString() }).eq('id', id))
   },
   async addRecord(r: Omit<StudyRecord, 'id'>) {
     return check(await supabase.from('study_records').insert(r).select('*').single()) as StudyRecord

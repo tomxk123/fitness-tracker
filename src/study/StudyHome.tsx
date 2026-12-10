@@ -16,7 +16,7 @@ import SETUP_SQL from '../../supabase/study_setup_all.sql?raw'
 import { buildGptPrompt } from './gptPrompt'
 import SkillPicker from './SkillPicker'
 import { useMockSessions } from './MockHome'
-import { useGoalPlan } from './useGoalPlan'
+import { usePlan } from './planHooks'
 import { PHASE_LABEL } from './goals'
 import { diffDays } from '../lib/date'
 import { CalendarRange } from 'lucide-react'
@@ -295,8 +295,8 @@ function Home() {
 
 function PlanEntry() {
   const st = useStudy()
-  const plan = useGoalPlan()
-  if (!st.goalsReady)
+  const plan = usePlan()
+  if (!st.planReady)
     return (
       <Link to="/study/plan" className="card flex items-center gap-3 p-4 hover:border-zinc-400 dark:hover:border-zinc-600">
         <CalendarRange size={26} className="shrink-0 text-blue-600" />
@@ -307,11 +307,12 @@ function PlanEntry() {
         <span className="btn-outline pointer-events-none shrink-0">설정</span>
       </Link>
     )
-  const g = plan.goal
+  const g = plan.exam
   const p = plan.todayPlan
-  const act = plan.actualOf(plan.today)
-  const doneItems = p ? p.items.filter((it) => it.kind !== 'exam' && plan.progressOf(it, plan.today) >= 1).length : 0
-  const totalItems = p ? p.items.filter((it) => it.kind !== 'exam').length : 0
+  const tasks = p ? plan.tasksOf(p.id).filter((t) => t.kind !== 'ai' && t.kind !== 'exam') : []
+  const done = tasks.filter((t) => plan.evalOf(t).p >= 1).length
+  const sec = st.sessions.filter((x) => x.study_date === plan.today).reduce((a, x) => a + (x.active_seconds ?? 0), 0)
+  const next = tasks.find((t) => plan.evalOf(t).p < 1)
   return (
     <Link to="/study/plan" className="card block p-4 hover:border-zinc-400 dark:hover:border-zinc-600">
       <div className="flex items-center gap-3">
@@ -319,14 +320,12 @@ function PlanEntry() {
         <div className="min-w-0 flex-1">
           <div className="font-semibold">{g ? `${g.exam_name} · D-${diffDays(g.exam_date, plan.today)}` : '시험 목표 · 학습 캘린더'}</div>
           <div className="truncate text-xs text-zinc-500">
-            {g && p
-              ? `오늘 ${PHASE_LABEL[p.phase]} · 영어 ${Math.round(act.seconds / 60)}/${p.planned_minutes}분 · 항목 ${doneItems}/${totalItems} 완료`
-              : '시험 목표를 추가하면 날짜별 계획이 만들어져요'}
+            {g && p ? `${PHASE_LABEL[p.phase] ?? p.phase} · 영어 ${Math.round(sec / 60)}/${p.planned_minutes}분 · 항목 ${done}/${tasks.length}${next ? ` · 다음: ${next.title}` : ''}` : g ? '오늘 계획을 만드는 중…' : '시험 목표를 추가하면 날짜별 계획이 만들어져요'}
           </div>
         </div>
         <span className="btn-primary pointer-events-none shrink-0">계획 보기</span>
       </div>
-      {g && p && <Progress value={Math.min(1, act.seconds / 60 / Math.max(1, p.planned_minutes))} className="mt-3" color="var(--c-run)" />}
+      {g && p && <Progress value={tasks.length ? done / tasks.length : 0} className="mt-3" color="var(--c-run)" />}
     </Link>
   )
 }
