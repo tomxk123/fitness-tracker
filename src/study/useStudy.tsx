@@ -4,6 +4,7 @@ import { useAuth } from '../hooks/useAuth'
 import { todayKST } from '../lib/date'
 import { isMockState, type MockState, type StudyAttempt, type StudyProfile, type StudyProgress, type StudyRecord, type StudySessionRow } from './types'
 import type { ProgressMap } from './engine'
+import type { PlanDayRow, StudyGoal } from './goals'
 import { registerExtraQuestions, setAnswered, setFreshGpt, type ExtraResult, type ExtraRow } from './content'
 
 const DEFAULT_PROFILE: Omit<StudyProfile, 'user_id'> = {
@@ -25,6 +26,12 @@ interface StudyCtx {
   totalAttempts: number
   records: StudyRecord[]
   extra: ExtraResult | null // ChatGPT가 넣은 문제 등록 결과
+  goalsReady: boolean // study_goals · study_plan_days 테이블 존재 여부
+  goals: StudyGoal[]
+  planDays: PlanDayRow[]
+  setLocalGoal: (g: StudyGoal | { id: string; deleted: true }) => void
+  setLocalPlanDay: (row: PlanDayRow) => void
+  addLocalRecord: (r: StudyRecord) => void
   reload: () => Promise<void>
   setLocalProgress: (rows: StudyProgress[]) => void
   setLocalSession: (row: StudySessionRow) => void
@@ -54,6 +61,9 @@ export function StudyProvider({ children }: { children: ReactNode }) {
   const [totalAttempts, setTotalAttempts] = useState(0)
   const [records, setRecords] = useState<StudyRecord[]>([])
   const [extra, setExtra] = useState<ExtraResult | null>(null)
+  const [goalsReady, setGoalsReady] = useState(false)
+  const [goals, setGoals] = useState<StudyGoal[]>([])
+  const [planDays, setPlanDays] = useState<PlanDayRow[]>([])
   const [pendingWrites, setPending] = useState(0)
   const [writeError, setWriteError] = useState<string | null>(null)
   const queue = useRef<{ label: string; fn: () => Promise<unknown> }[]>([])
@@ -71,7 +81,7 @@ export function StudyProvider({ children }: { children: ReactNode }) {
       }
       setReady(true)
       const since = new Date(Date.now() - 120 * 86400000).toISOString()
-      const [prof, prog, sess, att, cnt, rec, qs] = await Promise.all([
+      const [prof, prog, sess, att, cnt, rec, qs, gl, pd] = await Promise.all([
         supabase.from('study_profile').select('*').maybeSingle(),
         supabase.from('study_progress').select('*'),
         supabase.from('study_sessions').select('*').order('started_at', { ascending: false }).limit(400),
@@ -79,7 +89,13 @@ export function StudyProvider({ children }: { children: ReactNode }) {
         supabase.from('study_attempts').select('id', { count: 'exact', head: true }),
         supabase.from('study_records').select('*').order('recorded_on', { ascending: true }),
         supabase.from('study_questions').select('id,skill_key,level,text,choices,answer,hint,why,ko,card,created_at,batch').eq('active', true).order('created_at', { ascending: true }),
+        supabase.from('study_goals').select('*').order('exam_date', { ascending: true }),
+        supabase.from('study_plan_days').select('*').gte('plan_date', new Date(Date.now() - 120 * 86400000).toISOString().slice(0, 10)).order('plan_date', { ascending: true }),
       ])
+      // 시험 목표 테이블은 07 SQL 실행 전이면 없음 → 목표 기능만 설정 안내
+      setGoalsReady(!gl.error)
+      if (!gl.error) setGoals((gl.data ?? []).map((g) => ({ ...g, target_score: g.target_score == null ? null : Number(g.target_score), stretch_score: g.stretch_score == null ? null : Number(g.stretch_score), max_score: Number(g.max_score), result_score: g.result_score == null ? null : Number(g.result_score) })) as StudyGoal[])
+      if (!pd.error && writingRef.current === 0) setPlanDays((pd.data ?? []) as PlanDayRow[])
       const pr = check(prof) as StudyProfile | null
       if (pr) setProfile({ ...DEFAULT_PROFILE, ...pr })
       // 진행 중인 쓰기가 있으면 로컬 상태를 덮어쓰지 않음
@@ -122,7 +138,7 @@ export function StudyProvider({ children }: { children: ReactNode }) {
       t = setTimeout(() => load(), 800)
     }
     let ch = supabase.channel(`study-${user.id}`)
-    for (const table of ['study_progress', 'study_sessions', 'study_profile', 'study_records', 'study_questions']) {
+    for (const table of ['study_progress', 'study_sessions', 'study_profile', 'study_records', 'study_questions', 'study_goals', 'study_plan_days']) {
       ch = ch.on('postgres_changes', { event: '*', schema: 'public', table }, trigger)
     }
     ch.subscribe()
@@ -185,6 +201,22 @@ export function StudyProvider({ children }: { children: ReactNode }) {
       totalAttempts,
       records,
       extra,
+      goalsReady,
+      goals,
+      planDays,
+      setLocalGoal: (g) =>
+        setGoals((list) => {
+          if ('deleted' in g) return list.filter((x) => x.id !== g.id)
+          const i = list.findIndex((x) => x.id === g.id)
+          const n = i < 0 ? [...list, g] : list.map((x) => (x.id === g.id ? g : x))
+          return n.sort((a, b) => a.exam_date.localeCompare(b.exam_date))
+        }),
+      setLocalPlanDay: (row) =>
+        setPlanDays((list) => {
+          const i = list.findIndex((x) => x.goal_id === row.goal_id && x.plan_date === row.plan_date)
+          return i < 0 ? [...list, row] : list.map((x, j) => (j === i ? row : x))
+        }),
+      addLocalRecord: (r) => setRecords((list) => [...list, r]),
       reload: load,
       setLocalProgress: (rows) =>
         setProgress((m) => {
@@ -210,7 +242,7 @@ export function StudyProvider({ children }: { children: ReactNode }) {
         setProfile(next)
       },
     }),
-    [ready, loading, error, profile, progress, sessions, attempts, totalAttempts, records, extra, load, enqueue, pendingWrites, writeError, pump, user],
+    [ready, loading, error, profile, progress, sessions, attempts, totalAttempts, records, extra, goalsReady, goals, planDays, load, enqueue, pendingWrites, writeError, pump, user],
   )
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
@@ -241,6 +273,22 @@ export const studyApi = {
     if (!rows.length) return
     const clean = rows.map(({ id: _id, ...r }) => ({ ...r, updated_at: new Date().toISOString() }))
     check(await supabase.from('study_progress').upsert(clean, { onConflict: 'user_id,key' }))
+  },
+  async saveGoal(g: Partial<StudyGoal> & { id?: string }): Promise<StudyGoal> {
+    const { id, created_at: _c, ...rest } = g
+    const row = { ...rest, updated_at: new Date().toISOString() }
+    const r = id ? await supabase.from('study_goals').update(row).eq('id', id).select('*').single() : await supabase.from('study_goals').insert(row).select('*').single()
+    return check(r) as StudyGoal
+  },
+  async deleteGoal(id: string) {
+    check(await supabase.from('study_goals').delete().eq('id', id))
+  },
+  async upsertPlanDay(row: PlanDayRow) {
+    const { id: _id, ...r } = row
+    check(await supabase.from('study_plan_days').upsert({ ...r, updated_at: new Date().toISOString() }, { onConflict: 'user_id,goal_id,plan_date' }))
+  },
+  async addRecord(r: Omit<StudyRecord, 'id'>) {
+    return check(await supabase.from('study_records').insert(r).select('*').single()) as StudyRecord
   },
   today: todayKST,
 }

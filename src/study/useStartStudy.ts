@@ -4,7 +4,7 @@ import { todayKST } from '../lib/date'
 import { MODE_INFO, buildPlan, buildSkillPlan, newSessionState, type SkillPlanOptions } from './engine'
 import { CONCEPT_MAP } from './content'
 import { studyApi, useStudy } from './useStudy'
-import type { SessionState, StudyMode, StudySessionRow } from './types'
+import type { Block, SessionState, StudyMode, StudySessionRow } from './types'
 
 /** 진행 중(미완료)인 최근 세션 — 이어하기용 */
 export function useActiveSession(): StudySessionRow | null {
@@ -23,7 +23,7 @@ export function useStartStudy() {
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
 
-  async function start(mode: StudyMode, retrySkill?: string, skillOpts?: SkillPlanOptions & { pick?: boolean }) {
+  async function start(mode: StudyMode, retrySkill?: string, skillOpts?: SkillPlanOptions & { pick?: boolean; blocks?: Block[]; title?: string; minutes?: number }) {
     setBusy(true)
     setErr(null)
     try {
@@ -34,9 +34,9 @@ export function useStartStudy() {
         st.setLocalSession(row)
         await studyApi.updateSession(active.id, { status: row.status, ended_at: row.ended_at })
       }
-      const minutes = mode === 'daily' ? st.profile.daily_goal_minutes : MODE_INFO[mode].minutes
+      const minutes = skillOpts?.minutes ?? (mode === 'daily' ? st.profile.daily_goal_minutes : MODE_INFO[mode].minutes)
       const pick = !!skillOpts?.pick && !!retrySkill
-      const blocks = pick ? buildSkillPlan(retrySkill!, skillOpts) : buildPlan(mode, minutes, st.progress, today, retrySkill)
+      const blocks = skillOpts?.blocks ?? (pick ? buildSkillPlan(retrySkill!, skillOpts) : buildPlan(mode, minutes, st.progress, today, retrySkill))
       if (!blocks.length) throw new Error(skillOpts?.gptOnly ? '이 유형의 ChatGPT 문제가 아직 없어요. 요청문을 복사해 ChatGPT에 보내 주세요.' : '지금 추천할 학습이 없습니다.')
       const state = newSessionState(blocks, st.progress)
       if (pick) {
@@ -44,6 +44,7 @@ export function useStartStudy() {
         state.focusSkill = retrySkill
       }
       if (mode === 'gpt') state.title = MODE_INFO.gpt.label
+      if (skillOpts?.title) state.title = skillOpts.title
       const row = await studyApi.createSession({
         study_date: today,
         // 'gpt' 는 예전 설정 SQL의 mode 제약에 없을 수 있어 'retry' 로 저장 (화면 이름은 state.title)
@@ -67,5 +68,8 @@ export function useStartStudy() {
   /** 유형을 골라 공부 (세션 mode 는 기존 DB 제약 안의 'retry' 로 저장) */
   const startSkill = (skill: string, opts: SkillPlanOptions = {}) => start('retry', skill, { ...opts, pick: true })
 
-  return { start, startSkill, busy, err, active, resume: () => active && nav(`/study/session/${active.id}`) }
+  /** 학습 계획의 한 항목을 그대로 시작 (세션 mode 는 'retry', 화면 이름은 title) */
+  const startBlocks = (blocks: Block[], title: string, minutes: number) => start('retry', undefined, { blocks, title, minutes })
+
+  return { start, startSkill, startBlocks, busy, err, active, resume: () => active && nav(`/study/session/${active.id}`) }
 }

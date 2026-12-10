@@ -16,6 +16,10 @@ import SETUP_SQL from '../../supabase/study_setup_all.sql?raw'
 import { buildGptPrompt } from './gptPrompt'
 import SkillPicker from './SkillPicker'
 import { useMockSessions } from './MockHome'
+import { useGoalPlan } from './useGoalPlan'
+import { PHASE_LABEL } from './goals'
+import { diffDays } from '../lib/date'
+import { CalendarRange } from 'lucide-react'
 import { ClipboardCheck } from 'lucide-react'
 import { FRESH_GPT } from './content'
 
@@ -58,6 +62,9 @@ function Home() {
   return (
     <div className="space-y-4">
       <PageTitle title="경찰공무원 준비" sub={`${st.profile.exam_name} · ${fmtFull(today)}`} />
+
+      {/* 시험 목표 기반 계획 */}
+      <PlanEntry />
 
       {/* 오늘의 공부 */}
       <div className="grid gap-4 lg:grid-cols-[1.3fr_1fr]">
@@ -283,6 +290,44 @@ function Home() {
       <ProfileForm key={JSON.stringify(st.profile)} />
       <Hint>모든 기록은 Supabase에 계정별로 저장되어 휴대폰·PC 어디서 접속해도 이어집니다. 문제와 설명은 사이트에 직접 작성된 문제은행이며, AI가 실시간으로 생성하지 않습니다.</Hint>
     </div>
+  )
+}
+
+function PlanEntry() {
+  const st = useStudy()
+  const plan = useGoalPlan()
+  if (!st.goalsReady)
+    return (
+      <Link to="/study/plan" className="card flex items-center gap-3 p-4 hover:border-zinc-400 dark:hover:border-zinc-600">
+        <CalendarRange size={26} className="shrink-0 text-blue-600" />
+        <div className="min-w-0 flex-1">
+          <div className="font-semibold">시험 목표 · 학습 캘린더</div>
+          <div className="text-xs text-zinc-500">시험일까지 날짜별 계획을 자동으로 만들어요 — 처음 한 번 설정이 필요해요</div>
+        </div>
+        <span className="btn-outline pointer-events-none shrink-0">설정</span>
+      </Link>
+    )
+  const g = plan.goal
+  const p = plan.todayPlan
+  const act = plan.actualOf(plan.today)
+  const doneItems = p ? p.items.filter((it) => it.kind !== 'exam' && plan.progressOf(it, plan.today) >= 1).length : 0
+  const totalItems = p ? p.items.filter((it) => it.kind !== 'exam').length : 0
+  return (
+    <Link to="/study/plan" className="card block p-4 hover:border-zinc-400 dark:hover:border-zinc-600">
+      <div className="flex items-center gap-3">
+        <CalendarRange size={26} className="shrink-0 text-blue-600" />
+        <div className="min-w-0 flex-1">
+          <div className="font-semibold">{g ? `${g.exam_name} · D-${diffDays(g.exam_date, plan.today)}` : '시험 목표 · 학습 캘린더'}</div>
+          <div className="truncate text-xs text-zinc-500">
+            {g && p
+              ? `오늘 ${PHASE_LABEL[p.phase]} · 영어 ${Math.round(act.seconds / 60)}/${p.planned_minutes}분 · 항목 ${doneItems}/${totalItems} 완료`
+              : '시험 목표를 추가하면 날짜별 계획이 만들어져요'}
+          </div>
+        </div>
+        <span className="btn-primary pointer-events-none shrink-0">계획 보기</span>
+      </div>
+      {g && p && <Progress value={Math.min(1, act.seconds / 60 / Math.max(1, p.planned_minutes))} className="mt-3" color="var(--c-run)" />}
+    </Link>
   )
 }
 

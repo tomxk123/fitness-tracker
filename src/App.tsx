@@ -20,6 +20,7 @@ const StudySession = lazy(() => import('./study/StudySession'))
 const StudyNotes = lazy(() => import('./study/StudyNotes'))
 const MockHome = lazy(() => import('./study/MockHome'))
 const MockExam = lazy(() => import('./study/MockExam'))
+const StudyPlan = lazy(() => import('./study/StudyPlan'))
 const AiRoot = lazy(() => import('./ai/AiRoot'))
 const AiHome = lazy(() => import('./ai/AiHome'))
 const AiLesson = lazy(() => import('./ai/AiLesson'))
@@ -49,6 +50,7 @@ function Gate() {
           <Route path="study/notes" element={<StudyNotes />} />
           <Route path="study/mock" element={<MockHome />} />
           <Route path="study/mock/:id" element={<MockExam />} />
+          <Route path="study/plan" element={<StudyPlan />} />
           <Route path="ai" element={<AiRoot />}>
             <Route index element={<AiHome />} />
             <Route path="lesson/:key" element={<AiLesson />} />
