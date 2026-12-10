@@ -20,6 +20,12 @@ const StudySession = lazy(() => import('./study/StudySession'))
 const StudyNotes = lazy(() => import('./study/StudyNotes'))
 const MockHome = lazy(() => import('./study/MockHome'))
 const MockExam = lazy(() => import('./study/MockExam'))
+const AiRoot = lazy(() => import('./ai/AiRoot'))
+const AiHome = lazy(() => import('./ai/AiHome'))
+const AiLesson = lazy(() => import('./ai/AiLesson'))
+const AiPractice = lazy(() => import('./ai/AiPractice'))
+const AiStep = lazy(() => import('./ai/AiStep'))
+const AiProjects = lazy(() => import('./ai/AiProjects'))
 
 function Gate() {
   const { user, loading } = useAuth()
@@ -43,6 +49,13 @@ function Gate() {
           <Route path="study/notes" element={<StudyNotes />} />
           <Route path="study/mock" element={<MockHome />} />
           <Route path="study/mock/:id" element={<MockExam />} />
+          <Route path="ai" element={<AiRoot />}>
+            <Route index element={<AiHome />} />
+            <Route path="lesson/:key" element={<AiLesson />} />
+            <Route path="practice" element={<AiPractice />} />
+            <Route path="step/:n" element={<AiStep />} />
+            <Route path="projects" element={<AiProjects />} />
+          </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>
