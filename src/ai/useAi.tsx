@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../hooks/useAuth'
-import { buildCatalog, type Catalog } from './content'
+import { buildCatalog, builtinSyncRows, type Catalog } from './content'
 import type { ProgressMap } from './engine'
 import type { AiAttempt, AiLog, AiProgress, AiProjectRow, AiReview } from './types'
 
@@ -49,6 +49,7 @@ export function AiProvider({ children }: { children: ReactNode }) {
   const [writeError, setWriteError] = useState<string | null>(null)
   const queue = useRef<{ label: string; fn: () => Promise<unknown> }[]>([])
   const running = useRef(false)
+  const synced = useRef(false)
 
   const load = useCallback(async () => {
     if (!user) return
@@ -69,7 +70,24 @@ export function AiProvider({ children }: { children: ReactNode }) {
         supabase.from('ai_projects').select('*'),
         supabase.from('ai_study_logs').select('*').order('study_date', { ascending: true }).limit(10000),
       ])
-      setCatalog(buildCatalog(check(les) as Record<string, unknown>[], check(qs) as Record<string, unknown>[]))
+      const dbL = check(les) as Record<string, unknown>[]
+      const dbQ = check(qs) as Record<string, unknown>[]
+      setCatalog(buildCatalog(dbL, dbQ))
+      // STEP 1 기본 콘텐츠가 내 DB에 없거나 예전 버전이면 한 번 등록·갱신 (세션당 1회)
+      if (!synced.current) {
+        synced.current = true
+        const sync = builtinSyncRows(dbL, dbQ)
+        if (sync.lessons.length || sync.questions.length) {
+          ;(async () => {
+            try {
+              if (sync.lessons.length) check(await supabase.from('ai_lessons').upsert(sync.lessons.map((r) => ({ ...r, updated_at: new Date().toISOString() })), { onConflict: 'user_id,lesson_key' }))
+              if (sync.questions.length) check(await supabase.from('ai_questions').upsert(sync.questions, { onConflict: 'user_id,question_key' }))
+            } catch (e) {
+              console.warn('기본 콘텐츠 등록 실패', e)
+            }
+          })()
+        }
+      }
       // 저장 대기 중이면 화면의 최신 상태를 서버 값으로 덮어쓰지 않음
       if (queue.current.length === 0) {
         setProgress(new Map((check(prog) as AiProgress[]).map((p) => [p.key, { ...p, mastery: Number(p.mastery) }])))
