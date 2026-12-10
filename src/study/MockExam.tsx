@@ -71,8 +71,16 @@ function Exam({ row }: { row: StudySessionRow & { state: MockState } }) {
       st.setLocalSession({ ...row, ...patch })
       st.setLocalProgress(prog)
       st.enqueue('모의고사 제출', () => studyApi.updateSession(row.id, patch))
+      st.addLocalAttempts(attempts)
       st.enqueue('모의고사 답안 기록', () => studyApi.insertAttempts(attempts))
       st.enqueue('실전 성적', () => studyApi.upsertProgress(prog))
+      // 오늘의 학습에서 시작한 문법 실전·모의고사 항목이면 결과를 항목에 저장 (전 영역 모의고사는 청취·독해 입력 후 완료)
+      const task = cur.planTaskId ? st.planTasks.find((t) => t.id === cur.planTaskId) : undefined
+      if (task && task.status !== 'done' && (task.kind === 'grammar_set' || task.kind === 'mock')) {
+        const tp = { status: 'done' as const, done_at: done.submittedAt, done_source: 'auto' as const, result: { correct: result.correct, total: result.total, seconds: result.usedSeconds, score: result.score, session_id: row.id, planned: 26 } }
+        st.setLocalTask({ ...task, ...tp })
+        st.enqueue('오늘의 학습 항목', () => studyApi.updateTask(task.id, tp))
+      }
       // 응시한 배치는 이제 일반 학습에도 쓰이도록 다시 불러오기
       st.enqueue('목록 갱신', () => st.reload())
       window.scrollTo({ top: 0 })
@@ -121,7 +129,7 @@ function Exam({ row }: { row: StudySessionRow & { state: MockState } }) {
     <div className="mx-auto max-w-2xl">
       <div className="sticky top-[49px] z-20 -mx-4 mb-4 border-b border-zinc-200 bg-zinc-50/95 px-4 py-2 backdrop-blur dark:border-zinc-800 dark:bg-zinc-950/95">
         <div className="flex items-center gap-3">
-          <Link to="/study/mock" className="btn-ghost p-1.5" aria-label="목록으로 (시간은 계속 흘러요)" title="목록으로 — 시간은 계속 흘러요">
+          <Link to={s.planTaskId ? '/study/today' : '/study/mock'} className="btn-ghost p-1.5" aria-label="목록으로 (시간은 계속 흘러요)" title="목록으로 — 시간은 계속 흘러요">
             <ArrowLeft size={18} />
           </Link>
           <div className={cx('flex items-center gap-1 text-lg font-bold tabular-nums', left <= 180 ? 'text-red-600' : '')}>
@@ -238,6 +246,11 @@ function Result({ row }: { row: StudySessionRow & { state: MockState } }) {
 
   return (
     <div className="mx-auto max-w-2xl space-y-4">
+      {s.planTaskId && (
+        <button className="btn-primary w-full py-3" onClick={() => nav('/study/today?auto=1')}>
+          오늘의 학습 계속하기 →
+        </button>
+      )}
       <div className="flex items-center justify-between">
         <Link to="/study/mock" className="btn-ghost -ml-2"><ArrowLeft size={16} />모의고사 목록</Link>
         <span className="text-xs text-zinc-500">{s.batch}</span>
@@ -334,10 +347,19 @@ function Result({ row }: { row: StudySessionRow & { state: MockState } }) {
         )}
       </Card>
 
-      <div className="grid grid-cols-2 gap-2">
-        <button className="btn-outline py-3" onClick={() => nav('/study/mock')}>다른 회차 · 다시 응시</button>
-        <Link to="/study" className="btn-primary py-3">공부 탭으로</Link>
-      </div>
+      {s.planTaskId ? (
+        <div className="grid grid-cols-2 gap-2">
+          <button className="btn-primary py-3" onClick={() => nav('/study/today?auto=1')}>
+            오늘의 학습 계속하기
+          </button>
+          <Link to="/study/plan" className="btn-outline py-3">계획 보기</Link>
+        </div>
+      ) : (
+        <div className="grid grid-cols-2 gap-2">
+          <button className="btn-outline py-3" onClick={() => nav('/study/mock')}>다른 회차 · 다시 응시</button>
+          <Link to="/study" className="btn-primary py-3">공부 탭으로</Link>
+        </div>
+      )}
     </div>
   )
 }

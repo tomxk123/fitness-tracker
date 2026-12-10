@@ -6,10 +6,11 @@ import { addDays, addMonths, diffDays, fmtDateTimeKST, fmtFull, fmtMD, monthGrid
 import PLAN_SQL from '../../supabase/07_study_plan.sql?raw'
 import { studyApi, useStudy, normExam } from './useStudy'
 import { usePlan, useRecalc, useStartTask } from './planHooks'
-import { SECTION_LABEL, SECTION_TOTAL, SKILL_STATE_LABEL, dayAttempts, daySeconds, defaultStrategy, grammarNeeded, phasesOf, type Section } from './planner'
+import { SECTION_LABEL, SKILL_STATE_LABEL, dayAttempts, daySeconds, defaultStrategy, grammarNeeded, phasesOf, type Section } from './planner'
 import { AREA_LABEL, EXAM_TYPE_LABEL, KIND_LABEL, PHASE_LABEL, PREP_LABEL, PRIORITY_LABEL, isOpenExam, type Area, type DailyPlan, type ExamType, type PlanTask, type PrepStatus, type StudyExam, type TaskKind } from './goals'
 import { CONCEPT_MAP, CURRICULUM } from './content'
 import { fmtHM } from './stats'
+import { ResultForm } from './planParts'
 
 type Plan = ReturnType<typeof usePlan>
 
@@ -501,6 +502,7 @@ function TaskFields({ init, plan, onClose }: { init: Partial<PlanTask>; plan: Da
         const seq = st.planTasks.filter((t) => t.plan_id === plan.id).reduce((a, t) => Math.max(a, t.seq), 0) + 1
         await studyApi.insertTask({ ...patch, plan_id: plan.id, exam_id: plan.exam_id, plan_date: plan.plan_date, seq, status: 'todo', done_at: null, done_source: null, result: null, source: 'manual' })
       }
+      await studyApi.syncPlanMinutes(plan.id)
       await st.reloadPlan()
     })
     onClose()
@@ -572,6 +574,7 @@ function TaskFields({ init, plan, onClose }: { init: Partial<PlanTask>; plan: Da
             onClick={() => {
               st.enqueue('건너뛰기', async () => {
                 await studyApi.updateTask(init.id!, { status: 'skipped', locked: true })
+                await studyApi.syncPlanMinutes(plan.id)
                 await st.reloadPlan()
               })
               onClose()
@@ -586,6 +589,7 @@ function TaskFields({ init, plan, onClose }: { init: Partial<PlanTask>; plan: Da
             onClick={() => {
               st.enqueue('항목 삭제', async () => {
                 await studyApi.deleteTask(init.id!)
+                await studyApi.syncPlanMinutes(plan.id)
                 await st.reloadPlan()
               })
               onClose()
@@ -596,67 +600,6 @@ function TaskFields({ init, plan, onClose }: { init: Partial<PlanTask>; plan: Da
         )}
       </div>
       <Hint>자동으로 만든 항목도 수정하면 '고정'되어 이후 재계산에서 그대로 남아요. 삭제한 자동 항목은 다음 재계산 때 다시 생길 수 있으니, 원하지 않으면 '건너뛰기'를 쓰세요.</Hint>
-    </div>
-  )
-}
-
-// ───────────── 청취·독해·전 영역 결과 입력 → study_records ─────────────
-
-function ResultForm({ task, onClose }: { task: PlanTask | null; onClose: () => void }) {
-  return (
-    <Modal open={!!task} onClose={onClose} title="결과 입력">
-      {task && <ResultFields key={task.id} task={task} onClose={onClose} />}
-    </Modal>
-  )
-}
-
-function ResultFields({ task, onClose }: { task: PlanTask; onClose: () => void }) {
-  const st = useStudy()
-  const sections: Section[] = task.kind === 'full_mock' ? ['grammar', 'listening', 'reading'] : [task.kind as Section]
-  const [vals, setVals] = useState<Record<string, { c: string; t: string }>>(Object.fromEntries(sections.map((s) => [s, { c: '', t: String(SECTION_TOTAL[s]) }])))
-  const [label, setLabel] = useState(task.kind === 'full_mock' ? `전 영역 모의고사 ${fmtMD(task.plan_date)}` : `${SECTION_LABEL[sections[0]]} ${task.title.includes('진단') ? '진단' : '실전'}`)
-  const [err, setErr] = useState<string | null>(null)
-  const save = () => {
-    const rows: Omit<import('./types').StudyRecord, 'id'>[] = []
-    const res: Record<string, { correct: number; total: number }> = {}
-    for (const s of sections) {
-      const c = Number(vals[s].c)
-      const t = Number(vals[s].t)
-      if (!(t > 0 && c >= 0 && c <= t)) return setErr(`${SECTION_LABEL[s]}: 맞힌 수와 전체 문항 수를 확인하세요.`)
-      res[s] = { correct: c, total: t }
-      rows.push({ recorded_on: task.plan_date, subject: 'english', category: task.kind === 'full_mock' ? `mock_${s}` : `practice_${s}`, label, attempts: t, correct: c, score: Math.round((c / t) * 100), notes: `학습 계획에서 입력 · ${task.title}` })
-    }
-    const one = sections.length === 1 ? res[sections[0]] : null
-    st.enqueue('결과 저장', async () => {
-      for (const r of rows) st.addLocalRecord(await studyApi.addRecord(r))
-      await studyApi.updateTask(task.id, { status: 'done', done_at: new Date().toISOString(), done_source: 'manual', result: one ? one : { sections: res } })
-      await st.reloadPlan()
-      st.requestRecalc() // 결과에 맞춰 남은 계획 재계산
-    })
-    onClose()
-  }
-  return (
-    <div className="space-y-3">
-      <p className="text-sm text-zinc-500">교재·기출로 푼 결과를 입력하면 영역별 실력(청취·독해 측정)과 이후 계획에 반영돼요.</p>
-      <Field label="이름">
-        <Input value={label} onChange={(e) => setLabel(e.target.value)} />
-      </Field>
-      {sections.map((s) => (
-        <div key={s} className="grid grid-cols-3 items-end gap-2">
-          <div className="pb-2 text-sm font-medium">{SECTION_LABEL[s]}</div>
-          <Field label="맞힌 수">
-            <Input type="number" inputMode="numeric" value={vals[s].c} onChange={(e) => setVals({ ...vals, [s]: { ...vals[s], c: e.target.value } })} />
-          </Field>
-          <Field label="전체 문항">
-            <Input type="number" inputMode="numeric" value={vals[s].t} onChange={(e) => setVals({ ...vals, [s]: { ...vals[s], t: e.target.value } })} />
-          </Field>
-        </div>
-      ))}
-      {task.target_correct != null && sections.length === 1 && <Hint>목표: {task.target_correct}개 이상</Hint>}
-      <ErrorText>{err}</ErrorText>
-      <button className="btn-primary w-full" onClick={save}>
-        저장하고 계획에 반영
-      </button>
     </div>
   )
 }

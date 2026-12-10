@@ -21,6 +21,7 @@ const StudyNotes = lazy(() => import('./study/StudyNotes'))
 const MockHome = lazy(() => import('./study/MockHome'))
 const MockExam = lazy(() => import('./study/MockExam'))
 const StudyPlan = lazy(() => import('./study/StudyPlan'))
+const TodayFlow = lazy(() => import('./study/TodayFlow'))
 // 시험 계획 자동 재계산 (사이트 접속 시) — 별도 청크로 불러옴
 const PlanAutoRecalc = lazy(() => import('./study/planHooks').then((m) => ({ default: m.PlanAutoRecalc })))
 const AiRoot = lazy(() => import('./ai/AiRoot'))
@@ -56,6 +57,7 @@ function Gate() {
           <Route path="study/mock" element={<MockHome />} />
           <Route path="study/mock/:id" element={<MockExam />} />
           <Route path="study/plan" element={<StudyPlan />} />
+          <Route path="study/today" element={<TodayFlow />} />
           <Route path="ai" element={<AiRoot />}>
             <Route index element={<AiHome />} />
             <Route path="lesson/:key" element={<AiLesson />} />

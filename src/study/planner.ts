@@ -396,13 +396,19 @@ export function generateDays(d: PlanData, from: string, keep: Map<string, KeepIn
       push(T('focus', 'grammar', `유형 집중: ${title(s)}`, minutes, { skills: [s], planned_count: Math.round(minutes * 0.8), note: [tag, ...(byKey.get(s)?.reasons.slice(0, 2) ?? [])].filter(Boolean).join(' · ') || null }))
 
     // 간격 복습
-    const dueSkills = [...(due.get(date) ?? [])]
-    if (dueSkills.length || (date === today && cardsDueNow)) {
+    // 복습 대상이 많으면 15분 안에서 밀린 순 → 취약 → 우선순위로 골라 담음 (유형 1개 ≈ 3분, 카드 2개 ≈ 1분)
+    const allDue = [...(due.get(date) ?? [])].sort(
+      (a, b) => (byKey.get(a)?.nextReview ?? '').localeCompare(byKey.get(b)?.nextReview ?? '') || Number(byKey.get(b)?.state === 'weak') - Number(byKey.get(a)?.state === 'weak') || (byKey.get(b)?.priority ?? 0) - (byKey.get(a)?.priority ?? 0),
+    )
+    const cardsToday = date === today ? Math.min(cardsDueNow, 8) : 0
+    const reviewCap = 15
+    const dueSkills = allDue.slice(0, Math.max(allDue.length ? 1 : 0, Math.floor((reviewCap - 2 - Math.ceil(cardsToday / 2)) / 3)))
+    if (dueSkills.length || cardsToday) {
       push(
-        T('review', 'grammar', '간격 복습', Math.min(15, 4 + dueSkills.length * 3 + (date === today ? Math.ceil(cardsDueNow / 2) : 0)), {
+        T('review', 'grammar', '간격 복습', Math.min(reviewCap, 2 + dueSkills.length * 3 + Math.ceil(cardsToday / 2)), {
           skills: dueSkills,
-          planned_count: dueSkills.length + (date === today ? cardsDueNow : 0),
-          note: dueSkills.length ? dueSkills.map(title).join(', ') : '암기 카드',
+          planned_count: dueSkills.length + cardsToday,
+          note: `${dueSkills.length ? dueSkills.map(title).join(', ') : '암기 카드'}${allDue.length > dueSkills.length ? ` (복습 대상 ${allDue.length}개 중 우선 ${dueSkills.length}개)` : ''}`,
         }),
       )
     }
@@ -503,7 +509,7 @@ export function generateDays(d: PlanData, from: string, keep: Map<string, KeepIn
       plan_date: date,
       phase: ph.key,
       goal_text: `${ph.title}${goal.length ? ` — ${goal.join(' · ')}` : ''}`,
-      planned_minutes: Math.max(0, planned - budget),
+      planned_minutes: tasks.filter((t) => t.kind !== 'ai').reduce((a, t) => a + t.planned_minutes, 0) + k.minutes,
       ai_minutes: ai,
       tasks,
       basis:

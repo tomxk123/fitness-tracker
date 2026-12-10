@@ -105,6 +105,7 @@ function Runner({ row }: { row: StudySessionRow }) {
     qStart.current = Date.now()
     if (!n) {
       persist(s, { status: 'completed', ended_at: new Date().toISOString() })
+      if (s.planTaskId) completePlanTask(s)
     } else persist(s)
     setState(s)
     window.scrollTo({ top: 0 })
@@ -151,6 +152,7 @@ function Runner({ row }: { row: StudySessionRow }) {
     answered.current += 1
     if (correct) correctN.current += 1
     st.setLocalProgress(updates)
+    st.addLocalAttempts([{ ...attempt, answered_at: nowIso }]) // 오늘의 학습 정답률·완료 판정에 바로 반영
     st.enqueue('답안', () => studyApi.insertAttempt(attempt))
     st.enqueue('학습 상태', () => studyApi.upsertProgress(updates))
     persist(s)
@@ -158,9 +160,21 @@ function Runner({ row }: { row: StudySessionRow }) {
     setState(s)
   }
 
+  /** 오늘의 학습 항목 완료: 실제 정답률·공부 시간을 계획 항목에 저장 (남은 일정 재계산은 자동) */
+  function completePlanTask(s: SessionState) {
+    const task = st.planTasks.find((t) => t.id === s.planTaskId)
+    if (!task || task.status === 'done') return
+    const graded = s.log
+    const planned = task.planned_count ?? graded.length
+    const result = { correct: graded.filter((l) => l.correct).length, total: graded.length, seconds: active.current, session_id: row.id, planned, shortage: Math.max(0, planned - graded.length) }
+    const patch = { status: 'done' as const, done_at: new Date().toISOString(), done_source: 'auto' as const, result }
+    st.setLocalTask({ ...task, ...patch })
+    st.enqueue('오늘의 학습 항목', () => studyApi.updateTask(task.id, patch))
+  }
+
   function exit() {
     persist(state)
-    nav('/study')
+    nav(state.planTaskId ? '/study/today' : '/study')
   }
 
   const pct = state.totalSteps ? Math.min(1, state.doneSteps / state.totalSteps) : 0
@@ -183,7 +197,7 @@ function Runner({ row }: { row: StudySessionRow }) {
       </div>
 
       {state.finished || !step ? (
-        <Summary state={state} seconds={seconds} />
+        state.planTaskId ? <FlowNext state={state} seconds={seconds} /> : <Summary state={state} seconds={seconds} />
       ) : step.t === 'concept' ? (
         <ConceptView skill={step.skill} onNext={next} />
       ) : step.t === 'recap' ? (
@@ -409,6 +423,59 @@ function CardView({ step, state, onAnswer, onNext }: { step: Extract<Step, { t: 
           </button>
         </div>
       )}
+    </div>
+  )
+}
+
+/** 오늘의 학습: 항목 결과를 보여 주고 다음 항목으로 자동 이동 */
+function FlowNext({ state, seconds }: { state: SessionState; seconds: number }) {
+  const nav = useNavigate()
+  const st = useStudy()
+  const [left, setLeft] = useState(5)
+  const [paused, setPaused] = useState(false)
+  const task = st.planTasks.find((t) => t.id === state.planTaskId)
+  const graded = state.log
+  const correct = graded.filter((l) => l.correct).length
+  useEffect(() => {
+    if (paused) return
+    if (left <= 0) {
+      nav('/study/today?auto=1')
+      return
+    }
+    const t = setTimeout(() => setLeft((x) => x - 1), 1000)
+    return () => clearTimeout(t)
+  }, [left, paused, nav])
+  const wrongSkills = [...new Set(graded.filter((l) => !l.correct).map((l) => l.skill))].filter((k) => CONCEPT_MAP.has(k))
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center gap-2 text-emerald-700 dark:text-emerald-400">
+        <CheckCircle2 size={22} />
+        <h1 className="text-xl font-bold">{task?.title ?? state.title} 완료</h1>
+      </div>
+      <div className="grid grid-cols-3 gap-2 text-center">
+        <div className="card p-3">
+          <div className="text-xs text-zinc-500">푼 문제</div>
+          <div className="text-2xl font-semibold">{graded.length}</div>
+          {task?.planned_count != null && graded.length < task.planned_count && <div className="text-[11px] text-amber-600">계획 {task.planned_count}</div>}
+        </div>
+        <div className="card p-3">
+          <div className="text-xs text-zinc-500">정답률</div>
+          <div className="text-2xl font-semibold">{graded.length ? Math.round((correct / graded.length) * 100) : 0}%</div>
+        </div>
+        <div className="card p-3">
+          <div className="text-xs text-zinc-500">공부 시간</div>
+          <div className="text-2xl font-semibold">{fmtHM(seconds)}</div>
+        </div>
+      </div>
+      {wrongSkills.length > 0 && <p className="text-sm text-zinc-600 dark:text-zinc-400">틀린 유형: {wrongSkills.map((k) => CONCEPT_MAP.get(k)!.title).join(', ')} — 남은 일정에 더 배정돼요.</p>}
+      <div className="grid grid-cols-2 gap-2">
+        <button className="btn-primary py-3" onClick={() => nav('/study/today?auto=1')}>
+          다음 학습 <ArrowRight size={16} /> {!paused && <span className="tabular-nums opacity-80">({left})</span>}
+        </button>
+        <button className="btn-outline py-3" onClick={() => (paused ? nav('/study/today') : setPaused(true))}>
+          {paused ? '오늘의 학습 목록' : '잠깐 멈추기'}
+        </button>
+      </div>
     </div>
   )
 }

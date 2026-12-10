@@ -1,6 +1,6 @@
 // 계획 재계산 → Supabase 반영 (완료한 일정·실제 기록·고정 항목은 바꾸지 않음)
 import { supabase } from '../lib/supabase'
-import { addDays } from '../lib/date'
+import { addDays, toKstDate } from '../lib/date'
 import { closeDay, evalTask, generateDays, dayBudget, readiness, type DayData, type KeepInfo, type PlanData } from './planner'
 import type { DailyPlan, PlanSettings, PlanTask, StudyExam } from './goals'
 
@@ -75,7 +75,15 @@ export async function runRecalc(inp: RecalcInput, reason: RecalcReason): Promise
     deficit += Math.max(0, p.planned_minutes - Math.round((p.actual_seconds ?? 0) / 60))
   }
   deficit = Math.min(deficit, 240) // 한꺼번에 몰아서 보충하지 않도록 상한
-  const from = reason === 'session' && plansByDate.has(today) ? addDays(today, 1) : today
+  // 오늘 계획은 이미 시작했거나(완료 항목·연결된 세션) 오늘 만든 것이면 그대로 두고 내일부터 다시 계산
+  const todayPlan = plansByDate.get(today)
+  const todayStarted =
+    !!todayPlan &&
+    ((tasksByPlan.get(todayPlan.id) ?? []).some((t) => t.status !== 'todo') ||
+      data.sessions.some((s) => s.study_date === today && !!(s.state as { planTaskId?: string } | null)?.planTaskId))
+  const todayFresh = !!todayPlan?.generated_at && toKstDate(todayPlan.generated_at) === today
+  const regenToday = !todayPlan || (!todayStarted && (!todayFresh || reason === 'manual' || reason === 'settings'))
+  const from = regenToday ? today : addDays(today, 1)
   const extra = new Map<string, number>()
   if (deficit > 0) {
     const days: string[] = []
@@ -103,12 +111,11 @@ export async function runRecalc(inp: RecalcInput, reason: RecalcReason): Promise
   const gen = generateDays(data, from, keep, locked, extra)
   let regenerated = 0
   for (const g of gen) {
-    const keptMin = keep.get(g.plan_date)?.minutes ?? 0
     const planRow = check(
       await supabase
         .from('study_daily_plans')
         .upsert(
-          { exam_id: exam.id, plan_date: g.plan_date, phase: g.phase, goal_text: g.goal_text, planned_minutes: g.planned_minutes + keptMin, ai_minutes: g.ai_minutes, basis: g.basis, generated_at: now, updated_at: now, status: 'planned' },
+          { exam_id: exam.id, plan_date: g.plan_date, phase: g.phase, goal_text: g.goal_text, planned_minutes: g.planned_minutes, ai_minutes: g.ai_minutes, basis: g.basis, generated_at: now, updated_at: now, status: 'planned' },
           { onConflict: 'user_id,exam_id,plan_date' },
         )
         .select('id')

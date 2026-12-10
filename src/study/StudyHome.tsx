@@ -1,5 +1,5 @@
 import { useMemo, useState, type FormEvent } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { Play, RotateCw, Flame, Clock, CalendarClock, Sparkles, ChevronRight, Copy, CheckCircle2, AlertTriangle } from 'lucide-react'
 import { useStudy } from './useStudy'
 import { useStartStudy } from './useStartStudy'
@@ -17,7 +17,8 @@ import { buildGptPrompt } from './gptPrompt'
 import SkillPicker from './SkillPicker'
 import { useMockSessions } from './MockHome'
 import { usePlan } from './planHooks'
-import { PHASE_LABEL } from './goals'
+import { PHASE_LABEL, activeExam } from './goals'
+import { useTodayStatus } from './TodayFlow'
 import { diffDays } from '../lib/date'
 import { CalendarRange } from 'lucide-react'
 import { ClipboardCheck } from 'lucide-react'
@@ -59,15 +60,20 @@ function Home() {
   const examTotals = allExam.reduce((s, p) => ({ n: s.n + p.exam_attempts, c: s.c + p.exam_correct }), { n: 0, c: 0 })
   const basicTotals = allExam.reduce((s, p) => ({ n: s.n + p.basic_attempts, c: s.c + p.basic_correct }), { n: 0, c: 0 })
 
+  const hasPlan = st.planReady && !!activeExam(st.exams, today)
+
   return (
     <div className="space-y-4">
       <PageTitle title="경찰공무원 준비" sub={`${st.profile.exam_name} · ${fmtFull(today)}`} />
 
-      {/* 시험 목표 기반 계획 */}
-      <PlanEntry />
+      {/* 시험 목표 기반 계획이 없을 때만 설정 안내 */}
+      {!hasPlan && <PlanEntry />}
 
       {/* 오늘의 공부 */}
       <div className="grid gap-4 lg:grid-cols-[1.3fr_1fr]">
+        {hasPlan ? (
+          <TodayHero />
+        ) : (
         <section className="card overflow-hidden">
           <div className="bg-blue-600 p-5 text-white dark:bg-blue-700">
             <div className="text-sm opacity-90">{dailyDone ? '추가로 하면 좋은 공부' : '오늘 해야 할 공부'}</div>
@@ -113,6 +119,7 @@ function Home() {
             <ErrorText>{err}</ErrorText>
           </div>
         </section>
+        )}
 
         <Card title="자투리 시간 학습" sub="시간만 고르면 바로 시작">
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-2">
@@ -290,6 +297,50 @@ function Home() {
       <ProfileForm key={JSON.stringify(st.profile)} />
       <Hint>모든 기록은 Supabase에 계정별로 저장되어 휴대폰·PC 어디서 접속해도 이어집니다. 문제와 설명은 사이트에 직접 작성된 문제은행이며, AI가 실시간으로 생성하지 않습니다.</Hint>
     </div>
+  )
+}
+
+/** 오늘의 학습 시작 — 버튼 하나로 오늘 계획을 순서대로 진행 */
+function TodayHero() {
+  const nav = useNavigate()
+  const st = useStudy()
+  const { plan, active, done, started, next } = useTodayStatus()
+  const { exam, todayPlan, today } = plan
+  const sec = st.sessions.filter((x) => x.study_date === today).reduce((a, x) => a + (x.active_seconds ?? 0), 0)
+  const all = active.length > 0 && done.length === active.length
+  const label = !todayPlan ? '오늘 계획 만드는 중…' : all ? '오늘 학습 완료 · 결과 보기' : started ? '오늘의 학습 이어서 하기' : '오늘의 학습 시작'
+  return (
+    <section className="card overflow-hidden">
+      <div className="bg-blue-600 p-5 text-white dark:bg-blue-700">
+        <div className="text-sm opacity-90">
+          {exam?.exam_name} · D-{exam ? diffDays(exam.exam_date, today) : '-'}
+          {todayPlan && ` · ${PHASE_LABEL[todayPlan.phase] ?? todayPlan.phase}`}
+        </div>
+        {todayPlan?.goal_text && <div className="mt-1 text-[15px] font-semibold leading-snug">{todayPlan.goal_text}</div>}
+        <div className="mt-2 text-sm opacity-90">
+          {todayPlan ? `${active.length}개 항목 · ${todayPlan.planned_minutes}분${todayPlan.ai_minutes ? ` + AI ${todayPlan.ai_minutes}분` : ''}` : ''}
+          {next && !all && ` · 다음: ${next.title}`}
+        </div>
+        <button
+          className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-white py-4 text-lg font-bold text-blue-700 shadow-sm hover:bg-blue-50 disabled:opacity-60"
+          disabled={!todayPlan}
+          onClick={() => nav(all ? '/study/today' : '/study/today?auto=1')}
+        >
+          <Play size={22} /> {label}
+        </button>
+      </div>
+      <div className="space-y-1.5 p-4">
+        <div className="flex justify-between text-xs text-zinc-500">
+          <span>
+            완료 {done.length}/{active.length} · 시험 공부 {Math.round(sec / 60)}/{todayPlan?.planned_minutes ?? 0}분
+          </span>
+          <Link to="/study/plan" className="underline">
+            캘린더 · 계획
+          </Link>
+        </div>
+        <Progress value={active.length ? done.length / active.length : 0} color="var(--c-run)" />
+      </div>
+    </section>
   )
 }
 

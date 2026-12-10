@@ -23,7 +23,7 @@ export function useStartStudy() {
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
 
-  async function start(mode: StudyMode, retrySkill?: string, skillOpts?: SkillPlanOptions & { pick?: boolean; blocks?: Block[]; title?: string; minutes?: number }) {
+  async function start(mode: StudyMode, retrySkill?: string, skillOpts?: SkillPlanOptions & { pick?: boolean; blocks?: Block[]; title?: string; minutes?: number; planTaskId?: string }) {
     setBusy(true)
     setErr(null)
     try {
@@ -45,6 +45,7 @@ export function useStartStudy() {
       }
       if (mode === 'gpt') state.title = MODE_INFO.gpt.label
       if (skillOpts?.title) state.title = skillOpts.title
+      if (skillOpts?.planTaskId) state.planTaskId = skillOpts.planTaskId
       const row = await studyApi.createSession({
         study_date: today,
         // 'gpt' 는 예전 설정 SQL의 mode 제약에 없을 수 있어 'retry' 로 저장 (화면 이름은 state.title)
@@ -69,7 +70,7 @@ export function useStartStudy() {
   const startSkill = (skill: string, opts: SkillPlanOptions = {}) => start('retry', skill, { ...opts, pick: true })
 
   /** 학습 계획의 한 항목을 그대로 시작 (세션 mode 는 'retry', 화면 이름은 title) */
-  const startBlocks = (blocks: Block[], title: string, minutes: number) => start('retry', undefined, { blocks, title, minutes })
+  const startBlocks = (blocks: Block[], title: string, minutes: number, planTaskId?: string) => start('retry', undefined, { blocks, title, minutes, planTaskId })
 
   return { start, startSkill, startBlocks, busy, err, active, resume: () => active && nav(`/study/session/${active.id}`) }
 }

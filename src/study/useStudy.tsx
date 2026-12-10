@@ -40,6 +40,7 @@ interface StudyCtx {
   reload: () => Promise<void>
   setLocalProgress: (rows: StudyProgress[]) => void
   setLocalSession: (row: StudySessionRow) => void
+  addLocalAttempts: (rows: StudyAttempt[]) => void
   enqueue: (label: string, fn: () => Promise<unknown>) => void
   pendingWrites: number
   writeError: string | null
@@ -262,6 +263,7 @@ export function StudyProvider({ children }: { children: ReactNode }) {
           for (const r of rows) n.set(r.key, r)
           return n
         }),
+      addLocalAttempts: (rows) => setAttempts((a) => [...a, ...rows]),
       setLocalSession: (row) =>
         setSessions((list) => {
           const i = list.findIndex((s) => s.id === row.id)
@@ -333,6 +335,12 @@ export const studyApi = {
   },
   async deleteTask(id: string) {
     check(await supabase.from('study_plan_tasks').delete().eq('id', id))
+  },
+  /** 날짜 예정 시간 = 세부 항목(AI·건너뜀 제외) 시간 합계 */
+  async syncPlanMinutes(planId: string) {
+    const r = check(await supabase.from('study_plan_tasks').select('kind,status,planned_minutes').eq('plan_id', planId)) as { kind: string; status: string; planned_minutes: number }[]
+    const total = r.filter((t) => t.kind !== 'ai' && t.status !== 'skipped').reduce((a, t) => a + t.planned_minutes, 0)
+    check(await supabase.from('study_daily_plans').update({ planned_minutes: total, updated_at: new Date().toISOString() }).eq('id', planId))
   },
   async updatePlan(id: string, patch: Partial<DailyPlan>) {
     check(await supabase.from('study_daily_plans').update({ ...patch, updated_at: new Date().toISOString() }).eq('id', id))

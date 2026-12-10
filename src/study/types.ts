@@ -120,6 +120,7 @@ export interface SessionState {
   finished: boolean
   title?: string // 화면에 보일 세션 이름 (유형 선택 학습 등)
   focusSkill?: string
+  planTaskId?: string // 오늘의 학습(계획 항목)에서 시작한 세션
 }
 
 /* 실전 모의고사 세션 상태 (study_sessions.state, v = 'mock') */
@@ -144,6 +145,7 @@ export interface MockState {
   durationSec: number
   submittedAt: string | null
   result: MockResult | null
+  planTaskId?: string // 오늘의 학습에서 시작한 모의고사
 }
 
 export const isMockState = (s: unknown): s is MockState => !!s && typeof s === 'object' && (s as MockState).v === 'mock'

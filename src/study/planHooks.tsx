@@ -5,10 +5,12 @@ import { addDays, todayKST } from '../lib/date'
 import { useStudy } from './useStudy'
 import { useStartStudy } from './useStartStudy'
 import { activeExam, type PlanTask, type StudyExam } from './goals'
-import { evalTask, openWrongQids, readiness, skillStats, takenBatches, type DayData, type PlanData } from './planner'
+import { evalTask, readiness, skillStats, takenBatches, type DayData, type PlanData } from './planner'
 import { kstHour, runRecalc, type RecalcReason } from './recalc'
-import { CARDS, CONCEPT_MAP } from './content'
-import type { Block } from './types'
+import { runPlanFor } from './todayFlow'
+import { newMockState } from './mock'
+import { isMockState } from './types'
+import { studyApi } from './useStudy'
 
 // ───────── AI 공부 시간 (ai_study_logs, 없으면 빈 값) ─────────
 let aiCache: { at: number; map: Map<string, number> } | null = null
@@ -120,7 +122,12 @@ export function PlanAutoRecalc() {
     if (settings?.last_recalc_on === today && st.dailyPlans.some((p) => p.exam_id === exam.id && p.plan_date === today)) return
     run(exam, 'daily')
   }, [st.planReady, st.loading, exam, auto, settings?.last_recalc_on, today, run, st.dailyPlans])
-  // 학습 세션 종료 후
+  // 학습 세션 종료 후 (화면이 다시 그려져도 예약이 취소되지 않도록 ref 사용)
+  const runRef = useRef(run)
+  runRef.current = run
+  const examRef = useRef(exam)
+  examRef.current = exam
+  const pending = useRef<ReturnType<typeof setTimeout> | null>(null)
   useEffect(() => {
     if (!st.planReady || st.loading || !exam || !auto) return
     if (lastFinished.current == null) {
@@ -129,10 +136,16 @@ export function PlanAutoRecalc() {
     }
     if (finished > lastFinished.current) {
       lastFinished.current = finished
-      const t = setTimeout(() => run(exam, 'session'), 2500)
-      return () => clearTimeout(t)
+      if (pending.current) clearTimeout(pending.current)
+      pending.current = setTimeout(() => {
+        pending.current = null
+        if (examRef.current) runRef.current(examRef.current, 'session')
+      }, 2500)
     }
-  }, [finished, st.planReady, st.loading, exam, auto, run])
+  }, [finished, st.planReady, st.loading, exam, auto])
+  useEffect(() => () => {
+    if (pending.current) clearTimeout(pending.current)
+  }, [])
   // 결과 입력·설정 변경 등 화면에서 요청
   useEffect(() => {
     if (st.recalcSignal === lastSignal.current) return
@@ -142,56 +155,29 @@ export function PlanAutoRecalc() {
   return null
 }
 
-// ───────── 시작 버튼: 항목 → 실제 학습 화면 ─────────
-const mk = (kind: Block['kind'], n: number, skills: string[] = [], cards: string[] = [], qids?: string[]): Block => ({ kind, skills, cards, remaining: n, total: n, ...(qids ? { qids } : {}) })
-
+// ───────── 시작 버튼: 항목 → 실제 학습 화면 (오늘의 학습과 같은 규칙 · 항목과 연결해 결과 저장) ─────────
 export function useStartTask() {
   const st = useStudy()
   const nav = useNavigate()
-  const { startBlocks, startSkill, busy, err } = useStartStudy()
+  const { startBlocks, busy, err } = useStartStudy()
   const today = todayKST()
-  const start = (t: PlanTask) => {
-    const label = `학습 계획 · ${t.title}`
-    const introduced = [...CONCEPT_MAP.keys()].filter((k) => {
-      const p = st.progress.get(`skill:${k}`)
-      return p && p.status !== 'new'
-    })
-    switch (t.kind) {
-      case 'review': {
-        const cards = [...st.progress.values()].filter((p) => p.kind === 'card' && p.next_review_on && p.next_review_on <= today).map((p) => p.key.slice(5)).slice(0, 12)
-        const b = [...(cards.length ? [mk('cards', cards.length, [], cards)] : []), ...(t.skills.length ? [mk('review', t.skills.length, t.skills)] : [])]
-        return b.length ? startBlocks(b, label, t.planned_minutes) : startBlocks([mk('review', introduced.length, introduced)], label, t.planned_minutes)
-      }
-      case 'focus':
-        return startBlocks([mk('weak', Math.max(5, t.planned_count ?? 10), t.skills)], label, t.planned_minutes)
-      case 'learn':
-        return startSkill(t.skills[0], { concept: true, count: t.planned_count ?? 8 })
-      case 'mixed_review': {
-        const all = introduced.length ? introduced : [...CONCEPT_MAP.keys()]
-        return startBlocks([mk('review', all.length, all)], label, t.planned_minutes)
-      }
-      case 'wrong': {
-        const q = openWrongQids(st.attempts, Math.max(5, t.planned_count ?? 10))
-        return q.length ? startBlocks([mk('fresh', q.length, [], [], q)], label, t.planned_minutes) : startBlocks([mk('weak', 8, introduced)], label, t.planned_minutes)
-      }
-      case 'grammar_set': {
-        const batches = (st.extra?.mockBatches ?? []).filter((b) => !takenBatches(st.sessions).has(b.batch))
-        if (batches.length) return nav('/study/mock')
-        return startBlocks([mk('practice', t.planned_count ?? 26, [...CONCEPT_MAP.keys()])], label, t.planned_minutes)
-      }
-      case 'mock':
-      case 'full_mock':
-        return nav('/study/mock')
-      case 'formula': {
-        const cards = CARDS.map((c) => c.key).slice(0, t.planned_count ?? 20)
-        return startBlocks([mk('cards', cards.length, [], cards)], label, t.planned_minutes)
-      }
-      case 'ai':
-        return nav('/ai')
-      default:
-        return undefined
+  const start = async (t: PlanTask) => {
+    const rp = runPlanFor(t, { progress: st.progress, attempts: st.attempts, sessions: st.sessions, mockBatches: st.extra?.mockBatches ?? [], today })
+    if (rp.type === 'session') {
+      const open = st.sessions.find((x) => x.status === 'active' && (x.state as { planTaskId?: string; finished?: boolean })?.planTaskId === t.id && !(x.state as { finished?: boolean }).finished && !isMockState(x.state))
+      if (open) return nav(`/study/session/${open.id}`)
+      return startBlocks(rp.blocks, `오늘의 학습 · ${t.title}`, t.planned_minutes, t.id)
     }
+    if (rp.type === 'mock') {
+      const b = st.extra?.mockBatches.find((x) => x.batch === rp.batch)
+      if (!b) return nav('/study/mock')
+      const row = await studyApi.createSession({ study_date: today, mode: 'retry', planned_minutes: 20, active_seconds: 0, status: 'active', state: { ...newMockState(b), planTaskId: t.id }, answered: 0, correct: 0 })
+      st.setLocalSession(row)
+      return nav(`/study/mock/${row.id}`)
+    }
+    if (rp.type === 'ai') return nav('/ai')
+    return nav('/study/today')
   }
-  const startable = (t: PlanTask) => !['listening', 'reading', 'exam', 'custom'].includes(t.kind)
+  const startable = (t: PlanTask) => !['listening', 'reading', 'exam', 'custom', 'full_mock'].includes(t.kind)
   return { start, startable, busy, err }
 }
