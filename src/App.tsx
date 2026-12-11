@@ -78,7 +78,7 @@ export default function App() {
   if (!supabaseConfigured) return <Setup />
   return (
     <AuthProvider>
-      <BrowserRouter>
+      <BrowserRouter basename={import.meta.env.BASE_URL.replace(/\/$/, '') || undefined}>
         <Gate />
       </BrowserRouter>
     </AuthProvider>

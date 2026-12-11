@@ -1,0 +1,74 @@
+# GitHub Pages 배포 — https://tomxk123.github.io/fitness-tracker/
+# main에 push하면 자동으로 빌드·배포됩니다 (Vercel 배포와 별개로 함께 동작).
+# 필요한 저장소 설정 (Settings → Secrets and variables → Actions):
+#   Secrets:   VITE_SUPABASE_PUBLISHABLE_KEY   (publishable/anon 키만. service_role/secret 키 금지)
+#   Variables: VITE_SUPABASE_URL (선택 — 없으면 아래 기본 프로젝트 URL 사용)
+name: Deploy to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      ready: ${{ steps.check.outputs.ready }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Check Supabase settings
+        id: check
+        env:
+          URL: ${{ vars.VITE_SUPABASE_URL || 'https://toseliqoagxelfdbveoy.supabase.co' }}
+          KEY: ${{ secrets.VITE_SUPABASE_PUBLISHABLE_KEY }}
+        run: |
+          case "$KEY" in
+            sb_secret_*|*service_role*) echo "::error::Secret/Service Role 키는 사용할 수 없습니다. publishable 키를 넣어 주세요."; exit 1;;
+          esac
+          if [ -z "$URL" ] || [ -z "$KEY" ]; then
+            echo "::warning::VITE_SUPABASE_PUBLISHABLE_KEY(secret)가 없어 배포를 건너뜁니다."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.check.outputs.ready == 'true'
+        run: npm ci
+      - name: Build
+        if: steps.check.outputs.ready == 'true'
+        env:
+          VITE_BASE: /fitness-tracker/
+          VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL || 'https://toseliqoagxelfdbveoy.supabase.co' }}
+          VITE_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.VITE_SUPABASE_PUBLISHABLE_KEY }}
+        run: npm run build
+      # SPA 새로고침/직접 접속 시 404 대신 앱이 뜨도록
+      - if: steps.check.outputs.ready == 'true'
+        run: cp dist/index.html dist/404.html
+      - if: steps.check.outputs.ready == 'true'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    if: needs.build.outputs.ready == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

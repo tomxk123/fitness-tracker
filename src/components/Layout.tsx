@@ -99,7 +99,7 @@ export default function Layout() {
           <button className="btn-ghost order-last ml-auto p-1.5" onClick={() => setNavOpen(false)} aria-label="메뉴 숨기기" title="메뉴 숨기기 (Ctrl+B)">
             <PanelLeftClose size={18} />
           </button>
-          <img src="/favicon.svg" alt="" className="h-7 w-7" />
+          <img src={`${import.meta.env.BASE_URL}favicon.svg`} alt="" className="h-7 w-7" />
           <div>
             <div className="text-sm font-bold leading-tight">Fitness Tracker</div>
             <div className="text-[11px] text-zinc-500">개인 운동 분석</div>
@@ -143,7 +143,7 @@ export default function Layout() {
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="sticky top-0 z-30 flex items-center justify-between gap-2 border-b border-zinc-200 bg-white/85 px-4 py-2 backdrop-blur dark:border-zinc-800 dark:bg-zinc-950/85">
           <div className="flex items-center gap-2 md:hidden">
-            <img src="/favicon.svg" alt="" className="h-6 w-6" />
+            <img src={`${import.meta.env.BASE_URL}favicon.svg`} alt="" className="h-6 w-6" />
             <span className="whitespace-nowrap text-sm font-bold">Fitness Tracker</span>
           </div>
           <div className="hidden items-center gap-2 md:flex">
@@ -152,7 +152,7 @@ export default function Layout() {
                 <button className="btn-ghost p-1.5" onClick={() => setNavOpen(true)} aria-label="메뉴 보이기" title="메뉴 보이기 (Ctrl+B)">
                   <PanelLeftOpen size={18} />
                 </button>
-                <img src="/favicon.svg" alt="" className="h-6 w-6" />
+                <img src={`${import.meta.env.BASE_URL}favicon.svg`} alt="" className="h-6 w-6" />
                 <span className="whitespace-nowrap text-sm font-bold">Fitness Tracker</span>
               </>
             )}

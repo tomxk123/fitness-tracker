@@ -26,7 +26,7 @@ export default function Login() {
     <div className="flex min-h-full items-center justify-center p-4">
       <div className="card w-full max-w-sm p-6">
         <div className="mb-6 flex items-center gap-2">
-          <img src="/favicon.svg" alt="" className="h-8 w-8" />
+          <img src={`${import.meta.env.BASE_URL}favicon.svg`} alt="" className="h-8 w-8" />
           <div>
             <h1 className="font-bold">Fitness Tracker</h1>
             <p className="text-xs text-zinc-500">로그인한 본인의 기록만 조회·수정됩니다</p>
