@@ -125,7 +125,7 @@ function PassageView({ p, vocab, paragraph, evidence, translation }: { p: MockPa
       <h3 className="mt-0.5 text-base font-bold">{p.title}</h3>
       <div className="mt-3 space-y-3 text-[14.5px] leading-7">
         {paras.map((x, i) => (
-          <p key={i} className={cx('relative pl-6', evidence && paragraph === i + 1 && 'rounded-md bg-amber-50 py-1 pr-1 dark:bg-amber-950/40')}>
+          <p key={i} className={cx('relative whitespace-pre-line pl-6', evidence && paragraph === i + 1 && 'rounded-md bg-amber-50 py-1 pr-1 dark:bg-amber-950/40')}>
             <span className="absolute left-0 top-0.5 text-[11px] tabular-nums text-zinc-400">{i + 1}</span>
             {i === vocabAt && vocab ? highlight(x, vocab) : x}
           </p>

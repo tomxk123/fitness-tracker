@@ -71,7 +71,18 @@ async function loadMockData(): Promise<{ rounds: MockRound[]; questions: MockQue
     supabase.from('mock_attempts').select(ATTEMPT_COLS).order('started_at', { ascending: false }).limit(300),
   ])
   if (r.error || q.error || p.error || a.error) return null
-  return { rounds: r.data as MockRound[], questions: q.data as MockQuestionLite[], passages: p.data as MockPassageLite[], attempts: (a.data as unknown as MockAttempt[]).map((x) => ({ ...x, result: null })) }
+  const rounds = r.data as MockRound[]
+  const questions = q.data as MockQuestionLite[]
+  const passages = p.data as MockPassageLite[]
+  // 사이트에 기본 탑재된 회차: DB에 같은 round_key가 없을 때만 추가
+  const { BUNDLED_ROUNDS } = await import('./mockBundled')
+  for (const b of BUNDLED_ROUNDS) {
+    if (rounds.some((x) => x.round_key === b.round.round_key)) continue
+    rounds.push(b.round)
+    questions.push(...b.questions.map(({ id, round_key, section, number, passage_no, qtype }) => ({ id, round_key, section, number, passage_no, qtype })))
+    passages.push(...b.passages.map(({ round_key, passage_no, title }) => ({ round_key, passage_no, title })))
+  }
+  return { rounds, questions, passages, attempts: (a.data as unknown as MockAttempt[]).map((x) => ({ ...x, result: null })) }
 }
 
 /** 시험 목표·계획 (최근 60일~) — 07 SQL 실행 전이면 null */
