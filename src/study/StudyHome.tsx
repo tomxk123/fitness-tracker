@@ -415,8 +415,8 @@ function GptCard() {
   const fresh = FRESH_GPT.length
   return (
     <Card
-      title={<span className="flex items-center gap-1.5"><Sparkles size={15} className="text-amber-500" />ChatGPT가 만든 문제</span>}
-      sub="ChatGPT에 요청문을 보내면 문제를 DB에 넣고, 여기서 바로 출제돼요 (API 비용 없음)"
+      title={<span className="flex items-center gap-1.5"><Sparkles size={15} className="text-amber-500" />추가 문제 (ChatGPT · Claude)</span>}
+      sub="Claude가 사이트에 넣어 둔 문제와, ChatGPT에 요청문을 보내 DB에 넣은 문제가 여기서 출제돼요 (API 비용 없음)"
     >
       <div className="grid grid-cols-3 gap-2 text-center text-xs">
         <div className="rounded-lg bg-zinc-50 py-2 dark:bg-zinc-800/60"><div className="text-zinc-500">오늘 받은 문제</div><div className="text-lg font-semibold">{ex?.today ?? 0}</div></div>

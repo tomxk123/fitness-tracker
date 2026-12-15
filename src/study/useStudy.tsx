@@ -132,12 +132,18 @@ export function StudyProvider({ children }: { children: ReactNode }) {
       // ChatGPT 문제: 형식 검사 후 출제 풀에 등록, 아직 안 푼 문제는 우선 출제
       const attemptRows = check(att) as StudyAttempt[]
       setAnswered(attemptRows.map((a) => a.question_id))
-      if (!qs.error) {
+      {
+        // 추가 문제 = DB(study_questions, ChatGPT 등) + 사이트에 탑재된 Claude 문제
+        // 같은 문장이 DB에 있으면 DB 쪽만 사용 (SQL로 이미 넣은 경우 중복·기록 분리 방지)
+        const dbRows = qs.error ? [] : ((qs.data ?? []) as ExtraRow[])
+        const { CLAUDE_ROWS } = await import('./claudeQuestions')
+        const dbTexts = new Set(dbRows.map((r) => r.text.trim()))
+        const rows = [...dbRows, ...CLAUDE_ROWS.filter((r) => !dbTexts.has(r.text.trim()))].sort((a, b) => a.created_at.localeCompare(b.created_at))
         // 이미 응시(제출)한 모의고사 배치는 일반 학습에도 사용
         const taken = new Set((check(sess) as StudySessionRow[]).filter((x) => isMockState(x.state) && x.state.submittedAt).map((x) => (x.state as MockState).batch))
-        const res = registerExtraQuestions((qs.data ?? []) as ExtraRow[], todayKST(), taken)
+        const res = registerExtraQuestions(rows, todayKST(), taken)
         const answered = new Set(attemptRows.map((a) => a.question_id))
-        setFreshGpt(((qs.data ?? []) as ExtraRow[]).map((r) => `gpt-${r.id}`).filter((id) => !answered.has(id) && !res.heldBack.has(id) && !res.invalid.some((x) => `gpt-${x.id}` === id)))
+        setFreshGpt(rows.map((r) => `gpt-${r.id}`).filter((id) => !answered.has(id) && !res.heldBack.has(id) && !res.invalid.some((x) => `gpt-${x.id}` === id)))
         setExtra(res)
       }
       if (writingRef.current === 0) {
