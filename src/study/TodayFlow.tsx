@@ -14,6 +14,8 @@ import { KIND_LABEL, PHASE_LABEL, type PlanTask, type TaskKind } from './goals'
 import { isMockState, type MockState, type SessionState } from './types'
 import { fmtHM } from './stats'
 import { mockApi } from './mockApi'
+import { useSubjectPrefs } from '../subjects/prefs'
+import { NextSubject } from '../subjects/SubjectHub'
 
 const EXTERNAL: TaskKind[] = ['listening', 'reading', 'full_mock', 'exam', 'custom']
 const ICON: Partial<Record<TaskKind, typeof Play>> = { review: Repeat, wrong: XCircle, learn: BookOpen, focus: Target, mixed_review: Repeat, grammar_set: ClipboardCheck, mock: ClipboardCheck, full_mock: ClipboardCheck, listening: Headphones, reading: BookOpen, ai: BrainCircuit, exam: Trophy, formula: Repeat }
@@ -43,9 +45,11 @@ export default function TodayFlow() {
   const requested = useRef(false)
 
   const tasks = useMemo(() => (todayPlan ? plan.tasksOf(todayPlan.id) : []), [todayPlan, plan])
+  const { aiManual } = useSubjectPrefs()
   const flowData = { progress: st.progress, attempts: st.attempts, sessions: st.sessions, mockBatches: st.extra?.mockBatches ?? [], today, rounds: st.rounds }
   const doneOf = (t: PlanTask) => t.status === 'done' || (!EXTERNAL.includes(t.kind) && plan.evalOf(t).p >= 1)
-  const current = tasks.find((t) => t.status === 'todo' && !doneOf(t) && !deferred.includes(t.id)) ?? null
+  // AI 개발 공부를 '수동'으로 설정했으면 자동 순서에서 빼고 원할 때만 시작
+  const current = tasks.find((t) => t.status === 'todo' && !doneOf(t) && !deferred.includes(t.id) && !(aiManual && t.kind === 'ai')) ?? null
   const rp: RunPlan | null = current ? runPlanFor(current, flowData) : null
 
   // 실제 기록으로 끝난 항목(예: AI 시간 채움)은 완료로 저장 — 청취·독해 등 직접 입력이 필요한 항목은 제외
@@ -174,7 +178,7 @@ export default function TodayFlow() {
       </div>
     )
 
-  const active = tasks.filter((t) => t.status !== 'skipped')
+  const active = tasks.filter((t) => t.status !== 'skipped' && !(aiManual && t.kind === 'ai'))
   const doneN = active.filter(doneOf).length
   const studySec = st.sessions.filter((s) => s.study_date === today).reduce((a, s) => a + (s.active_seconds ?? 0), 0) + tasks.filter((t) => EXTERNAL.includes(t.kind) && t.status === 'done').reduce((a, t) => a + (t.result?.seconds ?? 0), 0)
 
@@ -207,6 +211,11 @@ export default function TodayFlow() {
                 <span className="w-4 text-right text-xs tabular-nums text-zinc-400">{i + 1}</span>
                 {d ? <CheckCircle2 size={16} className="shrink-0 text-emerald-600" /> : t.status === 'skipped' ? <SkipForward size={16} className="shrink-0 text-zinc-400" /> : <Icon size={16} className={cx('shrink-0', isCur ? 'text-blue-600' : 'text-zinc-400')} />}
                 <span className={cx('min-w-0 flex-1 truncate', (d || t.status === 'skipped') && 'text-zinc-500')}>{t.title}</span>
+                {aiManual && t.kind === 'ai' && !d && (
+                  <Link to="/ai" className="shrink-0 rounded bg-zinc-100 px-1.5 py-0.5 text-[11px] text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
+                    수동 · 원할 때
+                  </Link>
+                )}
                 {deferred.includes(t.id) && !d && (
                   <button className="text-xs text-blue-600 underline" onClick={() => undefer(t.id)}>
                     나중에 → 지금
@@ -396,8 +405,9 @@ function CurrentTask(props: {
 
 function DaySummary({ plan, deferred, onUndefer, studySec }: { plan: ReturnType<typeof usePlan>; deferred: string[]; onUndefer: (id: string) => void; studySec: number }) {
   const st = useStudy()
+  const { aiManual } = useSubjectPrefs()
   const { today, todayPlan, exam } = plan
-  const tasks = todayPlan ? plan.tasksOf(todayPlan.id) : []
+  const tasks = todayPlan ? plan.tasksOf(todayPlan.id).filter((t) => !(aiManual && t.kind === 'ai')) : []
   const active = tasks.filter((t) => t.status !== 'skipped')
   const done = active.filter((t) => t.status === 'done' || plan.evalOf(t).p >= 1)
   const left = active.filter((t) => !done.includes(t))
@@ -417,6 +427,9 @@ function DaySummary({ plan, deferred, onUndefer, studySec }: { plan: ReturnType<
         <div className="flex items-center gap-2">
           {allDone ? <Trophy className="text-amber-500" /> : <CalendarDays className="text-blue-600" />}
           <h2 className="text-lg font-bold">{allDone ? '오늘의 학습을 모두 마쳤어요!' : '오늘 할 수 있는 학습을 마쳤어요'}</h2>
+        </div>
+        <div className="mt-3">
+          <NextSubject after="gtelp" />
         </div>
         <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
           <SumStat label="공부 시간" value={fmtHM(studySec)} sub={`계획 ${todayPlan?.planned_minutes ?? 0}분`} />
@@ -499,7 +512,8 @@ function SumStat({ label, value, sub }: { label: string; value: string; sub?: st
 export function useTodayStatus() {
   const plan = usePlan()
   const st = useStudy()
-  const tasks = plan.todayPlan ? plan.tasksOf(plan.todayPlan.id) : []
+  const { aiManual } = useSubjectPrefs()
+  const tasks = plan.todayPlan ? plan.tasksOf(plan.todayPlan.id).filter((t) => !(aiManual && t.kind === 'ai')) : []
   const active = tasks.filter((t) => t.status !== 'skipped')
   const done = active.filter((t) => t.status === 'done' || (!EXTERNAL.includes(t.kind) && plan.evalOf(t).p >= 1))
   const started = done.length > 0 || st.sessions.some((s) => s.study_date === plan.today && !!(s.state as { planTaskId?: string })?.planTaskId)

@@ -23,6 +23,7 @@ import { diffDays } from '../lib/date'
 import { CalendarRange } from 'lucide-react'
 import { ClipboardCheck } from 'lucide-react'
 import { FRESH_GPT } from './content'
+import { SubjectHub } from '../subjects/SubjectHub'
 
 export default function StudyHome() {
   const st = useStudy()
@@ -65,6 +66,9 @@ function Home() {
   return (
     <div className="space-y-4">
       <PageTitle title="경찰공무원 준비" sub={`${st.profile.exam_name} · ${fmtFull(today)}`} />
+
+      {/* 과목별 오늘의 공부 순서 (지텔프 · 한국사 · AI) */}
+      <SubjectHub />
 
       {/* 시험 목표 기반 계획이 없을 때만 설정 안내 */}
       {!hasPlan && <PlanEntry />}

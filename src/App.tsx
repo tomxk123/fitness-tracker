@@ -31,6 +31,11 @@ const AiLesson = lazy(() => import('./ai/AiLesson'))
 const AiPractice = lazy(() => import('./ai/AiPractice'))
 const AiStep = lazy(() => import('./ai/AiStep'))
 const AiProjects = lazy(() => import('./ai/AiProjects'))
+const HistoryRoot = lazy(() => import('./history/HistoryRoot'))
+const HistoryHome = lazy(() => import('./history/HistoryHome'))
+const HistoryToday = lazy(() => import('./history/HistoryToday'))
+const HistoryUnit = lazy(() => import('./history/HistoryUnit'))
+const HistoryPractice = lazy(() => import('./history/HistoryPractice'))
 
 function Gate() {
   const { user, loading } = useAuth()
@@ -66,6 +71,12 @@ function Gate() {
             <Route path="practice" element={<AiPractice />} />
             <Route path="step/:n" element={<AiStep />} />
             <Route path="projects" element={<AiProjects />} />
+          </Route>
+          <Route path="history" element={<HistoryRoot />}>
+            <Route index element={<HistoryHome />} />
+            <Route path="today" element={<HistoryToday />} />
+            <Route path="unit/:key" element={<HistoryUnit />} />
+            <Route path="practice" element={<HistoryPractice />} />
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>

@@ -16,6 +16,7 @@ import {
   WifiOff,
   GraduationCap,
   BrainCircuit,
+  Landmark,
   PanelLeftClose,
   PanelLeftOpen,
 } from 'lucide-react'
@@ -33,6 +34,7 @@ const NAV = [
   { to: '/running', label: '러닝', short: '러닝', icon: Footprints, mobile: true },
   { to: '/body', label: '신체 변화', short: '신체', icon: Scale, mobile: true },
   { to: '/study', label: '경찰공무원 준비', short: '공부', icon: GraduationCap, mobile: true },
+  { to: '/history', label: '한국사능력검정', short: '한국사', icon: Landmark, mobile: true },
   { to: '/ai', label: 'AI 개발 공부', short: 'AI', icon: BrainCircuit, mobile: true },
   { to: '/settings', label: '설정 · 연동', short: '설정', icon: Settings, mobile: false },
 ]
@@ -181,14 +183,14 @@ export default function Layout() {
       </div>
 
       {/* 모바일 하단 탭 */}
-      <nav className="pb-safe fixed inset-x-0 bottom-0 z-40 grid grid-cols-7 border-t border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900 md:hidden">
+      <nav className="pb-safe fixed inset-x-0 bottom-0 z-40 grid grid-cols-8 border-t border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900 md:hidden">
         {NAV.filter((n) => n.mobile).map((n) => (
           <NavLink
             key={n.to}
             to={n.to}
             end={n.to === '/'}
             className={({ isActive }) =>
-              cx('flex flex-col items-center gap-0.5 py-2 text-[11px]', isActive ? 'text-blue-600 dark:text-blue-400' : 'text-zinc-500')
+              cx('flex min-w-0 flex-col items-center gap-0.5 py-2 text-[11px] tracking-tight', isActive ? 'text-blue-600 dark:text-blue-400' : 'text-zinc-500')
             }
           >
             <n.icon size={20} />
