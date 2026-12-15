@@ -4,6 +4,7 @@ import { useAuth } from '../hooks/useAuth'
 import { useData } from '../hooks/useData'
 import { Badge, Card, ErrorText, Field, Hint, Input, Modal, PageTitle } from '../components/ui'
 import { CatalogForm, GoalForm } from '../components/forms'
+import { EmailForm, PasswordForm } from '../components/AccountForms'
 import { saveSettings } from '../lib/api'
 import { fmtDateTimeKST } from '../lib/date'
 import { numOrNull } from '../lib/format'
@@ -43,6 +44,7 @@ export default function Settings() {
   const d = useData()
   const [goalEdit, setGoalEdit] = useState<{ goal?: TrainingGoal } | null>(null)
   const [catEdit, setCatEdit] = useState<string | null>(null)
+  const [accountEdit, setAccountEdit] = useState<'email' | 'password' | null>(null)
   const exercises = useMemo(() => [...new Set(d.strength.map((l) => l.exercise.trim()))].sort(), [d.strength])
   const allCaps = Object.values(d.caps).every(Boolean)
 
@@ -66,10 +68,15 @@ v_email text := '${user?.email ?? 'YOUR_EMAIL'}';`
       <div className="grid gap-4 lg:grid-cols-2">
         <Card title="계정">
           <div className="space-y-1 text-sm">
-            <div><span className="text-zinc-500">이메일</span> {user?.email}</div>
+            <div><span className="text-zinc-500">이메일 (로그인 아이디)</span> {user?.email}</div>
+            {user?.new_email && <div className="text-xs text-amber-700 dark:text-amber-300">변경 대기 중: {user.new_email} — 메일의 확인 링크를 누르면 바뀌어요</div>}
             <div className="break-all text-xs text-zinc-500">user_id: {user?.id}</div>
           </div>
-          <button className="btn-outline mt-3" onClick={signOut}>로그아웃</button>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button className="btn-outline" onClick={() => setAccountEdit('email')}>이메일 변경</button>
+            <button className="btn-outline" onClick={() => setAccountEdit('password')}>비밀번호 변경</button>
+            <button className="btn-ghost" onClick={signOut}>로그아웃</button>
+          </div>
         </Card>
 
         <Card title="동기화 상태">
@@ -181,6 +188,9 @@ v_email text := '${user?.email ?? 'YOUR_EMAIL'}';`
         {!d.caps.exerciseCatalog && <div className="mt-3"><Hint>편집하려면 01_additive_schema.sql 실행이 필요합니다.</Hint></div>}
       </Card>
 
+      <Modal open={!!accountEdit} onClose={() => setAccountEdit(null)} title={accountEdit === 'email' ? '이메일(로그인 아이디) 변경' : '비밀번호 변경'}>
+        {accountEdit === 'email' ? <EmailForm /> : accountEdit === 'password' ? <PasswordForm mode="change" /> : null}
+      </Modal>
       <Modal open={!!goalEdit} onClose={() => setGoalEdit(null)} title={goalEdit?.goal ? '목표 수정' : '목표 추가'}>
         {goalEdit && <GoalForm goal={goalEdit.goal} onDone={() => setGoalEdit(null)} />}
       </Modal>

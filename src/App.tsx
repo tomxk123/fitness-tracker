@@ -5,6 +5,7 @@ import { StudyProvider } from './study/useStudy'
 import { supabaseConfigured } from './lib/supabase'
 import Layout from './components/Layout'
 import Login from './pages/Login'
+import { AuthNotice, RecoveryScreen } from './components/AccountForms'
 import Setup from './pages/Setup'
 import { lazy, Suspense } from 'react'
 
@@ -38,11 +39,17 @@ const HistoryUnit = lazy(() => import('./history/HistoryUnit'))
 const HistoryPractice = lazy(() => import('./history/HistoryPractice'))
 
 function Gate() {
-  const { user, loading } = useAuth()
+  const { user, loading, recovery, linkNotice, linkError } = useAuth()
   if (loading) return <div className="flex h-full items-center justify-center text-sm text-zinc-500">불러오는 중…</div>
   if (!user) return <Login />
+  if (recovery) return <RecoveryScreen />
   return (
     <DataProvider>
+      {(linkNotice || linkError) && (
+        <div className="fixed inset-x-0 top-2 z-50 mx-auto max-w-md px-3">
+          <AuthNotice />
+        </div>
+      )}
       <StudyProvider>
       <Suspense fallback={null}>
         <PlanAutoRecalc />
