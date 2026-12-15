@@ -13,6 +13,7 @@ import { CONCEPT_MAP } from './content'
 import { KIND_LABEL, PHASE_LABEL, type PlanTask, type TaskKind } from './goals'
 import { isMockState, type MockState, type SessionState } from './types'
 import { fmtHM } from './stats'
+import { mockApi } from './mockApi'
 
 const EXTERNAL: TaskKind[] = ['listening', 'reading', 'full_mock', 'exam', 'custom']
 const ICON: Partial<Record<TaskKind, typeof Play>> = { review: Repeat, wrong: XCircle, learn: BookOpen, focus: Target, mixed_review: Repeat, grammar_set: ClipboardCheck, mock: ClipboardCheck, full_mock: ClipboardCheck, listening: Headphones, reading: BookOpen, ai: BrainCircuit, exam: Trophy, formula: Repeat }
@@ -42,7 +43,7 @@ export default function TodayFlow() {
   const requested = useRef(false)
 
   const tasks = useMemo(() => (todayPlan ? plan.tasksOf(todayPlan.id) : []), [todayPlan, plan])
-  const flowData = { progress: st.progress, attempts: st.attempts, sessions: st.sessions, mockBatches: st.extra?.mockBatches ?? [], today }
+  const flowData = { progress: st.progress, attempts: st.attempts, sessions: st.sessions, mockBatches: st.extra?.mockBatches ?? [], today, rounds: st.rounds }
   const doneOf = (t: PlanTask) => t.status === 'done' || (!EXTERNAL.includes(t.kind) && plan.evalOf(t).p >= 1)
   const current = tasks.find((t) => t.status === 'todo' && !doneOf(t) && !deferred.includes(t.id)) ?? null
   const rp: RunPlan | null = current ? runPlanFor(current, flowData) : null
@@ -115,7 +116,25 @@ export default function TodayFlow() {
     }
   }
 
+  // 회차별 실전 모의고사 (문법·독해) — 이 항목에서 시작한 응시가 있으면 이어서
+  const linkedRound = (t: PlanTask) => st.mockAttempts.find((a) => a.status === 'in_progress' && a.plan_task_id === t.id)
+  async function startRound(t: PlanTask, r: Extract<RunPlan, { type: 'round' }>) {
+    setMockErr(null)
+    const open = linkedRound(t)
+    if (open) return nav(`/study/exam/${open.id}`)
+    const round = st.mockRounds.find((x) => x.round_key === r.roundKey)
+    if (!round) return setMockErr('모의고사 회차를 찾을 수 없어요.')
+    try {
+      const a = await mockApi.createAttempt(round, r.mode, t.id)
+      st.setLocalMockAttempt(a)
+      nav(`/study/exam/${a.id}`)
+    } catch (e) {
+      setMockErr(e instanceof Error ? e.message : String(e))
+    }
+  }
+
   function run(t: PlanTask, r: RunPlan) {
+    if (r.type === 'round') return startRound(t, r)
     if (r.type === 'session') {
       const open = linkedSession(t)
       if (open) return nav(`/study/session/${open.id}`)
@@ -212,7 +231,7 @@ export default function TodayFlow() {
           rp={rp}
           auto={auto}
           busy={busy}
-          resumable={!!linkedSession(current) || !!linkedMock(current)}
+          resumable={!!linkedSession(current) || !!linkedMock(current) || !!linkedRound(current)}
           onRun={() => run(current, rp)}
           onStopAuto={() => setSp({}, { replace: true })}
           onDefer={() => defer(current.id)}
@@ -254,7 +273,7 @@ function CurrentTask(props: {
 }) {
   const { task: t, rp } = props
   const nav = useNavigate()
-  const runnable = rp.type === 'session' || rp.type === 'mock'
+  const runnable = rp.type === 'session' || rp.type === 'mock' || rp.type === 'round'
   const [left, setLeft] = useState(3)
   const [paused, setPaused] = useState(!props.auto)
   const fired = useRef(false)
@@ -286,6 +305,7 @@ function CurrentTask(props: {
           {t.planned_minutes ? `${t.planned_minutes}분` : ''}
           {rp.type === 'session' && ` · ${Math.min(rp.planned, rp.available)}문제`}
           {rp.type === 'mock' && ' · 26문제 · 20분'}
+          {rp.type === 'round' && ` · ${rp.count}문항 · ${rp.minutes}분`}
           {t.target_correct ? ` · 목표 ${t.target_correct}개 이상` : ''}
         </div>
         {skills.length > 0 && <div className="mt-1 text-xs opacity-90">유형: {skills.map((s) => CONCEPT_MAP.get(s)?.title).join(', ')}</div>}

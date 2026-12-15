@@ -104,7 +104,7 @@ export interface PlanTask {
   status: 'todo' | 'done' | 'skipped'
   done_at: string | null
   done_source: 'auto' | 'manual' | null
-  result: { correct?: number; total?: number; seconds?: number; session_id?: string; shortage?: number; planned?: number; score?: number; sections?: Record<string, { correct: number; total: number }> } | null
+  result: { correct?: number; total?: number; seconds?: number; session_id?: string; attempt_id?: string; shortage?: number; planned?: number; score?: number; sections?: Record<string, { correct: number; total: number }> } | null
   source: 'auto' | 'manual'
   locked: boolean
   note: string | null

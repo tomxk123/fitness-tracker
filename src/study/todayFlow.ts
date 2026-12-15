@@ -4,6 +4,7 @@ import { skillKey, type ProgressMap } from './engine'
 import { openWrongQids, takenBatches, skillStats } from './planner'
 import type { PlanTask } from './goals'
 import type { Block, StudyAttempt, StudySessionRow } from './types'
+import { modeMinutes, sectionTaken, type RMode, type RoundInfo } from './mockRound'
 
 const mk = (kind: Block['kind'], n: number, skills: string[] = [], cards: string[] = [], qids?: string[]): Block => ({ kind, skills, cards, remaining: n, total: n, ...(qids ? { qids } : {}) })
 const title = (s: string) => CONCEPT_MAP.get(s)?.title ?? s
@@ -11,6 +12,7 @@ const title = (s: string) => CONCEPT_MAP.get(s)?.title ?? s
 export type RunPlan =
   | { type: 'session'; blocks: Block[]; planned: number; available: number; shortage: number; notes: string[] }
   | { type: 'mock'; batch: string; planned: number; notes: string[] }
+  | { type: 'round'; roundKey: string; mode: RMode; minutes: number; count: number; notes: string[] }
   | { type: 'external'; sections: ('grammar' | 'listening' | 'reading')[]; notes: string[]; withMock?: string | null }
   | { type: 'ai'; notes: string[] }
   | { type: 'manual'; notes: string[] }
@@ -21,6 +23,12 @@ export interface FlowData {
   sessions: StudySessionRow[]
   mockBatches: MockBatch[]
   today: string
+  rounds?: RoundInfo[] // 회차별 실전 모의고사 (mock_* 테이블)
+}
+
+/** 아직 이 영역을 응시하지 않은, 문항이 다 등록된 회차 */
+function freshRound(d: FlowData, s: 'grammar' | 'reading'): RoundInfo | undefined {
+  return (d.rounds ?? []).find((r) => (s === 'grammar' ? r.grammarOk : r.readingOk) && !sectionTaken(r, s) && !r.open)
 }
 
 /** 유형별로 이번 세션에서 낼 수 있는 서로 다른 문제 수 (응시 전 모의고사 문제 제외) */
@@ -99,6 +107,8 @@ export function runPlanFor(t: PlanTask, d: FlowData): RunPlan {
     }
     case 'grammar_set':
     case 'mock': {
+      const rd = freshRound(d, 'grammar')
+      if (rd) return { type: 'round', roundKey: rd.round.round_key, mode: 'grammar', minutes: modeMinutes(rd.round, 'grammar'), count: 26, notes: [`응시하지 않은 실전 모의고사 ${rd.round.title} 문법 · ${modeMinutes(rd.round, 'grammar')}분`] }
       if (untaken[0]) return { type: 'mock', batch: untaken[0], planned: 26, notes: [`응시하지 않은 모의고사 ${untaken[0]} · 20분`] }
       const planned = t.planned_count ?? 26
       const available = l4Pool()
@@ -108,8 +118,12 @@ export function runPlanFor(t: PlanTask, d: FlowData): RunPlan {
     }
     case 'full_mock':
       return { type: 'external', sections: ['grammar', 'listening', 'reading'], withMock: untaken[0] ?? null, notes: ['청취·독해는 사이트에 문제가 없어 교재·기출로 풀고 세 영역 정답 수를 입력해야 완료돼요'] }
+    case 'reading': {
+      const rd = freshRound(d, 'reading')
+      if (rd) return { type: 'round', roundKey: rd.round.round_key, mode: 'reading', minutes: modeMinutes(rd.round, 'reading'), count: 28, notes: [`실전 모의고사 ${rd.round.title} 독해 (4지문 28문항 · ${modeMinutes(rd.round, 'reading')}분) — 제출하면 자동 채점·완료`] }
+      return { type: 'external', sections: ['reading'], notes: ['사이트에 아직 풀지 않은 독해 회차가 없어요 — 교재·기출로 풀고 정답 수를 입력하거나, ChatGPT로 새 회차를 등록하세요'] }
+    }
     case 'listening':
-    case 'reading':
       return { type: 'external', sections: [t.kind], notes: [`사이트에 ${t.kind === 'listening' ? '청취' : '독해'} 문제가 아직 없어요 — 교재·기출로 풀고 정답 수를 입력해야 완료돼요`] }
     case 'formula': {
       const n = Math.min(t.planned_count ?? 20, CARDS.length)

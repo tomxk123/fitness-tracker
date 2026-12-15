@@ -6,6 +6,7 @@ import { isMockState, type MockState, type StudyAttempt, type StudyProfile, type
 import type { ProgressMap } from './engine'
 import type { DailyPlan, PlanSettings, PlanTask, StudyExam } from './goals'
 import { registerExtraQuestions, setAnswered, setFreshGpt, type ExtraResult, type ExtraRow } from './content'
+import { roundInfos, type MockAttempt, type MockPassageLite, type MockQuestionLite, type MockRound, type RoundInfo } from './mockRound'
 
 const DEFAULT_PROFILE: Omit<StudyProfile, 'user_id'> = {
   exam_name: '2027 경찰공무원(순경) 공채',
@@ -27,6 +28,13 @@ interface StudyCtx {
   records: StudyRecord[]
   extra: ExtraResult | null // ChatGPT가 넣은 문제 등록 결과
   planReady: boolean // study_exams 등 계획 테이블 존재 여부 (07 SQL)
+  mockReady: boolean // mock_rounds 등 실전 모의고사 테이블 존재 여부 (10 SQL)
+  mockRounds: MockRound[]
+  mockQuestions: MockQuestionLite[] // 목록·등록 현황용 (본문·정답 제외)
+  mockPassages: MockPassageLite[]
+  mockAttempts: MockAttempt[] // 응시 기록 (result 제외)
+  rounds: RoundInfo[] // 회차별 등록 현황 + 응시 기록
+  setLocalMockAttempt: (a: MockAttempt) => void
   exams: StudyExam[]
   planSettings: PlanSettings[]
   dailyPlans: DailyPlan[]
@@ -52,6 +60,19 @@ const Ctx = createContext<StudyCtx | null>(null)
 
 const num = (v: unknown) => (v == null ? null : Number(v))
 export const normExam = (g: StudyExam): StudyExam => ({ ...g, target_score: num(g.target_score), stretch_score: num(g.stretch_score), max_score: Number(g.max_score), result_score: num(g.result_score), result_sections: g.result_sections ?? {} })
+
+/** 실전 모의고사 (회차·문항 목록·응시 기록) — 10 SQL 실행 전이면 null */
+const ATTEMPT_COLS = 'id,round_key,round_title,mode,status,study_date,started_at,duration_sec,answers,flagged,current_key,submitted_at,auto_submitted,used_seconds,grammar_correct,grammar_total,grammar_score,reading_correct,reading_total,reading_score,total_score,plan_task_id,created_at,updated_at'
+async function loadMockData(): Promise<{ rounds: MockRound[]; questions: MockQuestionLite[]; passages: MockPassageLite[]; attempts: MockAttempt[] } | null> {
+  const [r, q, p, a] = await Promise.all([
+    supabase.from('mock_rounds').select('*').order('round_no', { ascending: true }),
+    supabase.from('mock_questions').select('id,round_key,section,number,passage_no,qtype'),
+    supabase.from('mock_passages').select('round_key,passage_no,title'),
+    supabase.from('mock_attempts').select(ATTEMPT_COLS).order('started_at', { ascending: false }).limit(300),
+  ])
+  if (r.error || q.error || p.error || a.error) return null
+  return { rounds: r.data as MockRound[], questions: q.data as MockQuestionLite[], passages: p.data as MockPassageLite[], attempts: (a.data as unknown as MockAttempt[]).map((x) => ({ ...x, result: null })) }
+}
 
 /** 시험 목표·계획 (최근 60일~) — 07 SQL 실행 전이면 null */
 async function loadPlanData(): Promise<{ exams: StudyExam[]; settings: PlanSettings[]; plans: DailyPlan[]; tasks: PlanTask[] } | null> {
@@ -84,6 +105,11 @@ export function StudyProvider({ children }: { children: ReactNode }) {
   const [records, setRecords] = useState<StudyRecord[]>([])
   const [extra, setExtra] = useState<ExtraResult | null>(null)
   const [planReady, setPlanReady] = useState(false)
+  const [mockReady, setMockReady] = useState(false)
+  const [mockRounds, setMockRounds] = useState<MockRound[]>([])
+  const [mockQuestions, setMockQuestions] = useState<MockQuestionLite[]>([])
+  const [mockPassages, setMockPassages] = useState<MockPassageLite[]>([])
+  const [mockAttempts, setMockAttempts] = useState<MockAttempt[]>([])
   const [exams, setExams] = useState<StudyExam[]>([])
   const [planSettings, setPlanSettings] = useState<PlanSettings[]>([])
   const [dailyPlans, setDailyPlans] = useState<DailyPlan[]>([])
@@ -115,9 +141,16 @@ export function StudyProvider({ children }: { children: ReactNode }) {
         supabase.from('study_records').select('*').order('recorded_on', { ascending: true }),
         supabase.from('study_questions').select('id,skill_key,level,text,choices,answer,hint,why,ko,card,created_at,batch').eq('active', true).order('created_at', { ascending: true }),
         loadPlanData(),
-        Promise.resolve(null),
+        loadMockData(),
       ])
-      void pd
+      // 실전 모의고사 테이블은 10 SQL 실행 전이면 없음 → 모의고사 화면만 설정 안내
+      setMockReady(!!pd)
+      if (pd) {
+        setMockRounds(pd.rounds)
+        setMockQuestions(pd.questions)
+        setMockPassages(pd.passages)
+        setMockAttempts(pd.attempts)
+      }
       // 계획 테이블은 07 SQL 실행 전이면 없음 → 계획 기능만 설정 안내
       setPlanReady(!!gl)
       if (gl) {
@@ -187,6 +220,32 @@ export function StudyProvider({ children }: { children: ReactNode }) {
     }
   }, [user, ready, load])
 
+  // 실전 모의고사: ChatGPT가 회차·문항을 넣으면 바로 반영
+  useEffect(() => {
+    if (!user || !mockReady) return
+    let t: ReturnType<typeof setTimeout> | undefined
+    const trigger = () => {
+      clearTimeout(t)
+      t = setTimeout(async () => {
+        const d = await loadMockData()
+        if (!d) return
+        setMockRounds(d.rounds)
+        setMockQuestions(d.questions)
+        setMockPassages(d.passages)
+        setMockAttempts(d.attempts)
+      }, 1200)
+    }
+    let ch = supabase.channel(`mock-${user.id}`)
+    for (const table of ['mock_rounds', 'mock_passages', 'mock_questions', 'mock_attempts']) ch = ch.on('postgres_changes', { event: '*', schema: 'public', table }, trigger)
+    ch.subscribe()
+    return () => {
+      clearTimeout(t)
+      supabase.removeChannel(ch)
+    }
+  }, [user, mockReady])
+
+  const rounds = useMemo(() => roundInfos(mockRounds, mockQuestions, mockPassages, mockAttempts), [mockRounds, mockQuestions, mockPassages, mockAttempts])
+
   const pump = useCallback(async () => {
     if (running.current) return
     running.current = true
@@ -238,6 +297,18 @@ export function StudyProvider({ children }: { children: ReactNode }) {
       records,
       extra,
       planReady,
+      mockReady,
+      mockRounds,
+      mockQuestions,
+      mockPassages,
+      mockAttempts,
+      rounds,
+      setLocalMockAttempt: (a) =>
+        setMockAttempts((list) => {
+          const i = list.findIndex((x) => x.id === a.id)
+          const n = i < 0 ? [a, ...list] : list.map((x) => (x.id === a.id ? a : x))
+          return n.sort((x, y) => y.started_at.localeCompare(x.started_at))
+        }),
       exams,
       planSettings,
       dailyPlans,
@@ -288,7 +359,7 @@ export function StudyProvider({ children }: { children: ReactNode }) {
         setProfile(next)
       },
     }),
-    [ready, loading, error, profile, progress, sessions, attempts, totalAttempts, records, extra, planReady, exams, planSettings, dailyPlans, planTasks, recalcSignal, load, enqueue, pendingWrites, writeError, pump, user],
+    [ready, loading, error, profile, progress, sessions, attempts, totalAttempts, records, extra, planReady, mockReady, mockRounds, mockQuestions, mockPassages, mockAttempts, rounds, exams, planSettings, dailyPlans, planTasks, recalcSignal, load, enqueue, pendingWrites, writeError, pump, user],
   )
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>

@@ -7,6 +7,7 @@ import { useStartStudy } from './useStartStudy'
 import { activeExam, type PlanTask, type StudyExam } from './goals'
 import { evalTask, readiness, skillStats, takenBatches, type DayData, type PlanData } from './planner'
 import { kstHour, runRecalc, type RecalcReason } from './recalc'
+import { mockApi } from './mockApi'
 import { runPlanFor } from './todayFlow'
 import { newMockState } from './mock'
 import { isMockState } from './types'
@@ -162,7 +163,7 @@ export function useStartTask() {
   const { startBlocks, busy, err } = useStartStudy()
   const today = todayKST()
   const start = async (t: PlanTask) => {
-    const rp = runPlanFor(t, { progress: st.progress, attempts: st.attempts, sessions: st.sessions, mockBatches: st.extra?.mockBatches ?? [], today })
+    const rp = runPlanFor(t, { progress: st.progress, attempts: st.attempts, sessions: st.sessions, mockBatches: st.extra?.mockBatches ?? [], today, rounds: st.rounds })
     if (rp.type === 'session') {
       const open = st.sessions.find((x) => x.status === 'active' && (x.state as { planTaskId?: string; finished?: boolean })?.planTaskId === t.id && !(x.state as { finished?: boolean }).finished && !isMockState(x.state))
       if (open) return nav(`/study/session/${open.id}`)
@@ -175,9 +176,20 @@ export function useStartTask() {
       st.setLocalSession(row)
       return nav(`/study/mock/${row.id}`)
     }
+    if (rp.type === 'round') {
+      const open = st.mockAttempts.find((a) => a.status === 'in_progress' && a.plan_task_id === t.id)
+      if (open) return nav(`/study/exam/${open.id}`)
+      const round = st.mockRounds.find((x) => x.round_key === rp.roundKey)
+      if (!round) return nav('/study/mock')
+      const a = await mockApi.createAttempt(round, rp.mode, t.id)
+      st.setLocalMockAttempt(a)
+      return nav(`/study/exam/${a.id}`)
+    }
     if (rp.type === 'ai') return nav('/ai')
     return nav('/study/today')
   }
-  const startable = (t: PlanTask) => !['listening', 'reading', 'exam', 'custom', 'full_mock'].includes(t.kind)
+  const startable = (t: PlanTask) =>
+    !['listening', 'reading', 'exam', 'custom', 'full_mock'].includes(t.kind) ||
+    (t.kind === 'reading' && runPlanFor(t, { progress: st.progress, attempts: st.attempts, sessions: st.sessions, mockBatches: [], today, rounds: st.rounds }).type === 'round')
   return { start, startable, busy, err }
 }
