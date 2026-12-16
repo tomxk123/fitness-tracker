@@ -1,8 +1,9 @@
-import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { CheckCircle2, Copy, Eye, Lightbulb, Loader2, Play, RotateCcw, XCircle } from 'lucide-react'
 import { Badge, cx } from '../components/ui'
 import { todayKST } from '../lib/date'
-import { LEVELS } from './curriculum'
+import { CODE_WRITING_LABEL, LEVELS } from './curriculum'
+import { detectLang, LANG_TITLE } from './lang'
 import { gradeShort } from './content'
 import { applyAnswer, ck, conceptMaxLevel, reviewForWrong } from './engine'
 import { onPyStatus, pyStatus, runPython, type RunResult } from './pyRunner'
@@ -10,7 +11,7 @@ import { aiApi, useAi } from './useAi'
 import type { Activity, AiAttempt, AiLog, AiQuestion, AttemptMode } from './types'
 
 // ───────── 쉬운 설명 렌더러: 빈 줄 = 문단, "- " = 목록, `코드` = 인라인 코드 ─────────
-function Inline({ text }: { text: string }) {
+export function Inline({ text }: { text: string }) {
   const parts = text.split('`')
   return (
     <>
@@ -20,7 +21,9 @@ function Inline({ text }: { text: string }) {
             {p}
           </code>
         ) : (
-          <Fragment key={i}>{p}</Fragment>
+          <Fragment key={i}>
+            {p.split('**').map((t, j) => (j % 2 ? <b key={j}>{t}</b> : <Fragment key={j}>{t}</Fragment>))}
+          </Fragment>
         ),
       )}
     </>
@@ -33,27 +36,39 @@ export function Prose({ text, className }: { text: string; className?: string })
     <div className={cx('space-y-3 text-[15px] leading-relaxed', className)}>
       {blocks.map((b, i) => {
         const lines = b.split('\n')
-        const items = lines.filter((l) => l.trim().startsWith('- '))
-        const head = lines.filter((l) => !l.trim().startsWith('- '))
+        const isItem = (l: string) => /^\s*([-*•]|\d+[.)])\s/.test(l)
+        const items = lines.filter(isItem)
+        const head = lines.filter((l) => !isItem(l))
         return (
           <div key={i}>
             {head.length > 0 && (
               <p>
-                {head.map((l, j) => (
-                  <Fragment key={j}>
-                    {j > 0 && <br />}
-                    <Inline text={l} />
-                  </Fragment>
-                ))}
+                {head.map((l, j) => {
+                  const h = /^#{1,4}\s+(.*)$/.exec(l.trim())
+                  return (
+                    <Fragment key={j}>
+                      {j > 0 && <br />}
+                      {h ? <b className="text-[15px]"><Inline text={h[1]} /></b> : <Inline text={l} />}
+                    </Fragment>
+                  )
+                })}
               </p>
             )}
             {items.length > 0 && (
-              <ul className="mt-1.5 list-disc space-y-1 pl-5">
-                {items.map((l, j) => (
-                  <li key={j}>
-                    <Inline text={l.trim().slice(2)} />
-                  </li>
-                ))}
+              <ul className="mt-1.5 space-y-1 pl-1">
+                {items.map((l, j) => {
+                  const t = l.trim().replace(/^([-*•]|\d+[.)])\s+/, '')
+                  const box = /^\[( |x|X)\]\s*/.exec(t)
+                  const num = /^\s*(\d+)[.)]\s/.exec(l)
+                  return (
+                    <li key={j} className="flex gap-2">
+                      <span className="w-4 shrink-0 text-center text-zinc-400">{box ? (box[1] === ' ' ? '☐' : '☑') : num ? `${num[1]}.` : '•'}</span>
+                      <span className="min-w-0 flex-1">
+                        <Inline text={box ? t.slice(box[0].length) : t} />
+                      </span>
+                    </li>
+                  )
+                })}
               </ul>
             )}
           </div>
@@ -70,7 +85,7 @@ export function CodeBlock({ code, highlight, title, className }: { code: string;
   return (
     <div className={cx('overflow-hidden rounded-xl border border-zinc-200 bg-zinc-950 text-zinc-100 dark:border-zinc-700', className)}>
       <div className="flex items-center justify-between border-b border-zinc-800 px-3 py-1.5 text-[11px] text-zinc-400">
-        <span>{title ?? 'Python'}</span>
+        <span>{title ?? LANG_TITLE[detectLang(code)]}</span>
         <button
           className="flex items-center gap-1 hover:text-white"
           onClick={async () => {
@@ -307,6 +322,24 @@ export function SaveStatus() {
   return null
 }
 
+/** 문제 키로 정해지는 순서로 섞기 */
+export function seededShuffle<T>(xs: T[], key: string): T[] {
+  let h = 2166136261
+  for (let i = 0; i < key.length; i++) h = Math.imul(h ^ key.charCodeAt(i), 16777619)
+  const rand = () => {
+    h = (h + 0x6d2b79f5) | 0
+    let t = Math.imul(h ^ (h >>> 15), 1 | h)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+  const out = [...xs]
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(rand() * (i + 1))
+    ;[out[i], out[j]] = [out[j], out[i]]
+  }
+  return out
+}
+
 // ───────── 문제 하나 ─────────
 export function QuestionView({
   q,
@@ -315,10 +348,13 @@ export function QuestionView({
   onResult,
   onNext,
   nextLabel = '다음',
+  example,
 }: {
   q: AiQuestion
   conceptTitle?: string
   label?: string
+  /** 직접 작성 문제에서 불러올 수 있는 단원 예제 */
+  example?: string
   onResult: (r: AnswerResult) => void
   onNext: () => void
   nextLabel?: string
@@ -349,13 +385,13 @@ export function QuestionView({
   }
 
   const lv = LEVELS[q.level - 1]
+  // 보기 순서를 문제마다 섞기 (정답이 늘 첫 번째에 오지 않게, 같은 문제는 늘 같은 순서)
+  const shuffledChoices = useMemo(() => seededShuffle(q.choices ?? [], q.question_key), [q.choices, q.question_key])
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-1.5 text-xs">
         {label && <Badge tone="warn">{label}</Badge>}
-        <Badge tone="info">
-          레벨 {q.level} · {lv?.label}
-        </Badge>
+        <Badge tone="info">{q.kind === 'code' ? CODE_WRITING_LABEL : `레벨 ${q.level} · ${lv?.label}`}</Badge>
         {conceptTitle && <span className="text-zinc-500">{conceptTitle}</span>}
       </div>
       <p className="whitespace-pre-line text-[16px] font-medium leading-relaxed">{q.prompt}</p>
@@ -363,7 +399,7 @@ export function QuestionView({
 
       {q.kind === 'choice' && (
         <div className="space-y-2">
-          {q.choices!.map((c) => {
+          {shuffledChoices.map((c) => {
             const isAns = c === q.answer
             const state = done ? (isAns ? 'right' : c === picked ? 'wrong' : 'idle') : 'idle'
             return (
@@ -427,8 +463,13 @@ export function QuestionView({
                 <Play size={15} /> 출력만 보기
               </button>
               <button className="btn-ghost" disabled={busy} onClick={() => setCode(q.starter ?? '')}>
-                <RotateCcw size={14} /> 처음 코드로
+                <RotateCcw size={14} /> 시작 코드로
               </button>
+              {example && (
+                <button className="btn-ghost" disabled={busy} onClick={() => setCode(example)}>
+                  <Copy size={14} /> 단원 예제 불러오기
+                </button>
+              )}
             </div>
           )}
           {run && (
@@ -461,16 +502,23 @@ export function QuestionView({
               </div>
             </div>
           )}
-          {!done && (
-            <button className="text-xs text-zinc-500 underline" onClick={() => setShowSol(true)}>
-              모르겠어요 — 모범 답안 보기 (오답 처리)
+          {!done && !showSol && (
+            <button
+              className="text-xs text-zinc-500 underline"
+              onClick={() => {
+                setShowSol(true)
+                setHint(true)
+              }}
+            >
+              모범 답안 참고하기 (봐도 괜찮아요 · 힌트 사용으로 기록)
             </button>
           )}
           {showSol && !done && (
             <div className="space-y-2">
               <CodeBlock code={q.answer} title="모범 답안" />
-              <button className="btn-outline" onClick={() => finish({ answer: code, correct: false, usedHint: true })}>
-                확인했어요 (오답으로 기록하고 내일 다시)
+              <p className="text-xs text-zinc-500">답안을 보고 이해한 뒤 위 편집기에서 고쳐서 실행해 보세요. 외울 필요는 없어요.</p>
+              <button className="btn-ghost text-xs" onClick={() => setCode(q.answer)}>
+                <Copy size={13} /> 답안을 편집기로 불러와 실행해 보기
               </button>
             </div>
           )}

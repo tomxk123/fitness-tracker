@@ -1,14 +1,19 @@
 import { useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { ArrowLeft, ArrowRight, BookOpen, CalendarClock, CheckCircle2, ExternalLink, PartyPopper } from 'lucide-react'
+import { ArrowLeft, ArrowRight, BookOpen, CalendarClock, CheckCircle2, ExternalLink, PartyPopper, PenLine, Terminal } from 'lucide-react'
 import { Badge, Progress, cx } from '../components/ui'
 import { addDays, fmtMD, todayKST } from '../lib/date'
 import { useAi, aiApi } from './useAi'
 import { alternativeFor, ck, emptyProgress, lk, reviewForLesson, seenCounts } from './engine'
-import { CodeBlock, OutputBox, Prose, QuestionView, SaveStatus, TryRun, useRecorder, useStudyClock } from './parts'
-import type { AiQuestion, AttemptMode } from './types'
+import { CodeBlock, OutputBox, QuestionView, SaveStatus, TryRun, useRecorder, useStudyClock } from './parts'
+import { Checklist, CommandLine, ExplainView, parseExplanation, TermCards } from './explain'
+import { LessonReference, Sandbox } from './reference'
+import { detectLang, shellCommands } from './lang'
+import { CODE_WRITING_LABEL, stepInfo } from './curriculum'
+import type { AiLesson, AiQuestion, AttemptMode } from './types'
 
-const SECTIONS = ['개념 설명', '실생활 비유', '코드 예제', '한 줄씩 설명', '확인 문제', '코드 실습', '핵심 요약', '다음날 복습']
+// 진행 위치(lesson_stage 0~7)는 예전과 같은 8단계 — 이름과 내용만 쉬운 방식으로
+const SECTIONS = ['개념 설명', '비유로 이해하기', '예제 보기', '한 줄씩 이해하기', '확인 문제', '실습', '핵심 정리', '다음날 복습']
 
 export default function AiLesson() {
   const { key } = useParams()
@@ -36,7 +41,9 @@ function Runner({ lessonKey }: { lessonKey: string }) {
   useStudyClock('lesson', lessonKey)
   const qs = ai.catalog.byLesson.get(lessonKey) ?? []
   const checks = qs.filter((q) => q.purpose === 'check' && q.kind !== 'code').sort((a, b) => a.level - b.level)
-  const codes = qs.filter((q) => q.kind === 'code')
+  const codes = qs.filter((q) => q.kind === 'code') // 선택: 직접 작성
+  const lang = detectLang(lesson.example_code)
+  const parsed = useMemo(() => parseExplanation(lesson.explanation), [lesson.explanation])
   const reviews = qs.filter((q) => q.purpose === 'review')
   const sameStep = ai.catalog.lessons.filter((l) => l.step === lesson.step)
   const nextL = ai.catalog.lessons[ai.catalog.lessons.findIndex((l) => l.lesson_key === lessonKey) + 1]
@@ -137,7 +144,7 @@ function Runner({ lessonKey }: { lessonKey: string }) {
           <div className="rounded-xl bg-blue-50 p-3 text-sm text-blue-900 dark:bg-blue-950/40 dark:text-blue-200">
             <b>이 단원의 목표</b> · {lesson.goal}
           </div>
-          <Prose text={lesson.explanation} />
+          <ExplainView text={lesson.explanation} />
           {lesson.ref_docs.length > 0 && (
             <div className="text-xs text-zinc-500">
               참고한 공식 문서:{' '}
@@ -160,26 +167,27 @@ function Runner({ lessonKey }: { lessonKey: string }) {
         </div>
       )}
 
-      {stage === 2 && (
+      {stage === 2 && <ExampleView lesson={lesson} />}
+
+      {stage === 3 && <LineByLine key={lessonKey} notes={lesson.line_notes} shell={lang === 'shell'} />}
+
+      {stage === 4 && (
         <div className="space-y-3">
-          <CodeBlock code={lesson.example_code} />
-          {lesson.example_output && <OutputBox text={lesson.example_output} title="실행하면 이렇게 나와요" />}
-          <TryRun code={lesson.example_code} />
+          <LessonReference lesson={lesson} />
+          <CheckRunner key={`${lessonKey}-check`} checks={checks} onDone={() => go(5)} />
         </div>
       )}
 
-      {stage === 3 && <LineByLine key={lessonKey} notes={lesson.line_notes} />}
-
-      {stage === 4 && <CheckRunner key={`${lessonKey}-check`} checks={checks} onDone={() => go(5)} />}
-
-      {stage === 5 &&
-        (codes.length ? (
-          <CodePractice key={`${lessonKey}-code`} codes={codes} onDone={() => go(6)} />
-        ) : (
-          <p className="text-sm text-zinc-500">이 단원에는 코드 실습 문제가 없어요.</p>
-        ))}
+      {stage === 5 && <PracticeStage key={`${lessonKey}-practice`} lesson={lesson} checklist={parsed.checklist} codes={codes} onDone={() => go(6)} />}
 
       {stage === 6 && (
+        <div className="space-y-4">
+          {parsed.terms.length > 0 && (
+            <div>
+              <h3 className="mb-2 text-sm font-semibold">용어 다시 보기 — 뜻을 떠올린 뒤 눌러 보세요</h3>
+              <TermCards terms={parsed.terms} quiz />
+            </div>
+          )}
         <ul className="space-y-2">
           {lesson.summary.map((s, i) => (
             <li key={i} className="flex gap-2 rounded-xl border border-zinc-200 bg-white p-3 text-[15px] dark:border-zinc-800 dark:bg-zinc-900">
@@ -188,6 +196,7 @@ function Runner({ lessonKey }: { lessonKey: string }) {
             </li>
           ))}
         </ul>
+        </div>
       )}
 
       {stage === 7 && (
@@ -231,16 +240,20 @@ function Runner({ lessonKey }: { lessonKey: string }) {
   )
 }
 
-function LineByLine({ notes }: { notes: { code: string; note: string }[] }) {
+function LineByLine({ notes, shell }: { notes: { code: string; note: string }[]; shell: boolean }) {
   const [n, setN] = useState(1)
   return (
     <div className="space-y-2">
-      {notes.slice(0, n).map((x, i) => (
-        <div key={i} className="rounded-xl border border-zinc-200 bg-white p-3 dark:border-zinc-800 dark:bg-zinc-900">
-          <pre className="overflow-x-auto rounded-lg bg-zinc-950 px-3 py-2 font-mono text-[13px] text-zinc-100">{x.code}</pre>
-          <p className="mt-2 text-[14px] leading-relaxed">{x.note}</p>
-        </div>
-      ))}
+      {notes.slice(0, n).map((x, i) =>
+        shell && !x.code.includes('\n') ? (
+          <CommandLine key={i} cmd={x.code.replace(/^\$\s+/, '')} note={x.note} />
+        ) : (
+          <div key={i} className="rounded-xl border border-zinc-200 bg-white p-3 dark:border-zinc-800 dark:bg-zinc-900">
+            <CodeBlock code={x.code} />
+            <p className="mt-2 text-[14px] leading-relaxed">{x.note}</p>
+          </div>
+        ),
+      )}
       {n < notes.length ? (
         <div className="flex gap-2">
           <button className="btn-outline flex-1" onClick={() => setN(n + 1)}>
@@ -253,6 +266,86 @@ function LineByLine({ notes }: { notes: { code: string; note: string }[] }) {
       ) : (
         <p className="text-center text-xs text-zinc-500">모든 줄을 확인했어요.</p>
       )}
+    </div>
+  )
+}
+
+/** 예제 보기: 파이썬은 실행·고쳐 보기, 터미널 명령어는 복사해서 내 컴퓨터에서 */
+function ExampleView({ lesson }: { lesson: AiLesson }) {
+  const lang = detectLang(lesson.example_code)
+  if (lang === 'shell') {
+    const notes = new Map(lesson.line_notes.map((x) => [x.code.replace(/^\$\s+/, '').trim(), x.note]))
+    return (
+      <div className="space-y-3">
+        <p className="flex items-start gap-1.5 rounded-lg bg-zinc-100 px-3 py-2 text-[13px] text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">
+          <Terminal size={15} className="mt-0.5 shrink-0" />이 명령어들은 내 컴퓨터의 터미널에서 실행해요. 사이트 안에서는 실행되지 않아요. 복사 버튼을 눌러 붙여 넣으세요.
+        </p>
+        {shellCommands(lesson.example_code).map((c, i) => (
+          <CommandLine key={i} cmd={c} note={notes.get(c)} />
+        ))}
+        {lesson.example_output && <OutputBox text={lesson.example_output} title="터미널에 이렇게 나와요 (예시)" />}
+      </div>
+    )
+  }
+  return (
+    <div className="space-y-3">
+      <CodeBlock code={lesson.example_code} />
+      {lesson.example_output && <OutputBox text={lesson.example_output} title={lang === 'python' ? '실행하면 이렇게 나와요' : '결과 예시'} />}
+      {lang === 'python' && (
+        <>
+          <TryRun code={lesson.example_code} />
+          <Sandbox code={lesson.example_code} title="예제를 조금 바꿔서 실행해 보기 (선택)" hint="값이나 문장을 하나만 바꿔 보고, 결과가 어떻게 달라질지 먼저 예측한 다음 실행해 보세요." />
+        </>
+      )}
+    </div>
+  )
+}
+
+/** 실습: 체크리스트(도구 실습) · 고쳐서 실행해 보기(파이썬) · 직접 작성은 선택 */
+function PracticeStage({ lesson, checklist, codes, onDone }: { lesson: AiLesson; checklist: string[]; codes: AiQuestion[]; onDone: () => void }) {
+  const lang = detectLang(lesson.example_code)
+  const tool = lang !== 'python' || stepInfo(lesson.step).practice === 'tools'
+  const items = useMemo(() => {
+    if (checklist.length) return checklist
+    if (lang === 'shell') return [...shellCommands(lesson.example_code).map((c) => `\`${c}\` 실행하고 결과 확인`), '결과가 예시와 다르면 무엇이 다른지 적어 보기 (모르면 에이전트나 ChatGPT에 물어보기)']
+    return []
+  }, [checklist, lang, lesson.example_code])
+  const [allDone, setAllDone] = useState(false)
+  const [openCode, setOpenCode] = useState(false)
+  return (
+    <div className="space-y-4">
+      <LessonReference lesson={lesson} defaultOpen />
+      {items.length > 0 && (
+        <section>
+          <h3 className="mb-2 flex items-center gap-1.5 text-sm font-semibold">
+            <Terminal size={15} /> {tool ? '도구 실습 체크리스트' : '실습 체크리스트'}
+          </h3>
+          <p className="mb-2 text-xs text-zinc-500">예제와 참고 자료를 보면서 해도 돼요. 내 컴퓨터에서 해 보고 하나씩 체크하세요. (체크는 이 기기에 저장돼요)</p>
+          <Checklist items={items} storageKey={`ai-checklist:${lesson.lesson_key}`} onAllDone={setAllDone} />
+        </section>
+      )}
+      {lang === 'python' && (
+        <Sandbox code={lesson.example_code} title="예제 고쳐서 실행해 보기" hint="빈 화면에서 새로 쓰지 않아도 돼요. 예제를 조금씩 고쳐 보며 결과가 어떻게 바뀌는지 확인하는 게 목표예요." />
+      )}
+      {codes.length > 0 && (
+        <section className="rounded-xl border border-dashed border-zinc-300 p-3 dark:border-zinc-700">
+          <button className="flex w-full items-center gap-2 text-left text-sm font-semibold" onClick={() => setOpenCode((v) => !v)}>
+            <PenLine size={15} /> {CODE_WRITING_LABEL} 문제 {codes.length}개
+            <span className="ml-auto text-xs font-normal text-zinc-500">{openCode ? '접기' : '도전해 보기'}</span>
+          </button>
+          {openCode ? (
+            <div className="mt-3">
+              <CodePractice codes={codes} example={lesson.example_code} onDone={() => setOpenCode(false)} />
+            </div>
+          ) : (
+            <p className="mt-1 text-xs text-zinc-500">안 해도 단원을 마칠 수 있어요. 시작 코드와 예제를 불러와서 고치는 방식으로 풀 수 있어요.</p>
+          )}
+        </section>
+      )}
+      {!items.length && lang !== 'python' && !codes.length && <p className="text-sm text-zinc-500">이 단원은 따로 할 실습이 없어요.</p>}
+      <button className="btn-primary w-full py-3" onClick={onDone}>
+        {items.length && !allDone ? '나중에 마저 할게요 · 핵심 정리로' : '핵심 정리로'} <ArrowRight size={16} />
+      </button>
     </div>
   )
 }
@@ -286,9 +379,9 @@ function CheckRunner({ checks, onDone }: { checks: AiQuestion[]; onDone: () => v
         <p className="text-lg font-semibold">
           확인 문제 {score.c}/{score.t} 정답
         </p>
-        <p className="text-sm text-zinc-500">{score.c === score.t ? '모두 맞혔어요. 이제 직접 코드를 써 봐요.' : '틀린 개념은 다른 예시로 한 번 더 풀었고, 내일 복습에도 나와요.'}</p>
+        <p className="text-sm text-zinc-500">{score.c === score.t ? '모두 맞혔어요. 이제 직접 해 봐요.' : '틀린 개념은 다른 예시로 한 번 더 풀었고, 내일 복습에도 나와요.'}</p>
         <button className="btn-primary w-full py-3" onClick={onDone}>
-          코드 실습으로 <ArrowRight size={16} />
+          실습으로 <ArrowRight size={16} />
         </button>
       </div>
     )
@@ -326,28 +419,29 @@ function CheckRunner({ checks, onDone }: { checks: AiQuestion[]; onDone: () => v
   )
 }
 
-function CodePractice({ codes, onDone }: { codes: AiQuestion[]; onDone: () => void }) {
+function CodePractice({ codes, example, onDone }: { codes: AiQuestion[]; example: string; onDone: () => void }) {
   const record = useRecorder()
   const [i, setI] = useState(0)
-  const [answered, setAnswered] = useState(-1)
   if (i >= codes.length)
     return (
-      <button className="btn-primary w-full py-3" onClick={onDone}>
-        핵심 요약으로 <ArrowRight size={16} />
+      <button className="btn-outline w-full" onClick={onDone}>
+        직접 작성 문제 접기
       </button>
     )
   const q = codes[i]
   return (
     <div className="space-y-3">
-      <QuestionView key={q.question_key} q={q} onResult={(r) => {
-          record(q, r, 'lesson')
-          setAnswered(i)
-        }} onNext={() => (i + 1 < codes.length ? setI(i + 1) : onDone())} nextLabel={i + 1 < codes.length ? '다음 실습' : '핵심 요약으로'} />
-      {answered !== i && (
-        <button className="btn-ghost w-full text-xs" onClick={onDone}>
-          나중에 할게요 (기록하지 않고 넘어가기)
-        </button>
-      )}
+      <QuestionView
+        key={q.question_key}
+        q={q}
+        example={example}
+        onResult={(r) => record(q, r, 'lesson')}
+        onNext={() => setI(i + 1)}
+        nextLabel={i + 1 < codes.length ? '다음 문제' : '끝'}
+      />
+      <button className="btn-ghost w-full text-xs" onClick={() => setI(i + 1)}>
+        건너뛰기 (기록하지 않아요)
+      </button>
     </div>
   )
 }

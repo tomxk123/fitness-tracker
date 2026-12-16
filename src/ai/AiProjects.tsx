@@ -4,7 +4,8 @@ import { ArrowLeft, CheckCircle2, Circle, ExternalLink, Hammer } from 'lucide-re
 import { Badge, Card, Input, PageTitle, Progress, Textarea, cx } from '../components/ui'
 import { fmtMD, toKstDate } from '../lib/date'
 import { useAi, aiApi } from './useAi'
-import { PROJECTS, STEPS, type ProjectInfo } from './curriculum'
+import { PROJECTS, stepInfo, type ProjectInfo } from './curriculum'
+import { CommandLine } from './explain'
 import { currentStep, projectRate } from './stats'
 import { SaveStatus, useStudyClock } from './parts'
 import type { AiProjectRow } from './types'
@@ -21,7 +22,7 @@ export default function AiProjects() {
     <div className="space-y-4">
       <PageTitle
         title="실전 프로젝트"
-        sub="배운 단계를 활용해 6개 AI 서비스를 차례로 완성해요 (레벨 5 · 실전 적용)"
+        sub="배운 내용을 실제 도구로 써 보며 완성해요 (레벨 5 · 실전 적용)"
         action={
           <Link to="/ai" className="btn-ghost">
             <ArrowLeft size={16} />
@@ -33,7 +34,14 @@ export default function AiProjects() {
         마일스톤은 직접 만들어 보고 동작을 확인한 뒤 완료로 표시하세요. 저장소·배포 주소와 메모를 남기면 다른 기기와 ChatGPT에서도 이어서 볼 수 있어요. 지금 학습 단계: STEP {cur}
       </p>
       <SaveStatus />
-      {PROJECTS.map((p) => (
+      <h2 className="pt-1 text-sm font-bold">AI 에이전트 도구 실습</h2>
+      {PROJECTS.filter((p) => !p.optional).map((p) => (
+        <ProjectCard key={p.key} p={p} row={ai.projects.get(p.key)} cur={cur} />
+      ))}
+      <h2 className="pt-3 text-sm font-bold">
+        Python AI 앱 프로젝트 <span className="text-xs font-normal text-zinc-500">(선택 · 예전 기록 그대로)</span>
+      </h2>
+      {PROJECTS.filter((p) => p.optional).map((p) => (
         <ProjectCard key={p.key} p={p} row={ai.projects.get(p.key)} cur={cur} />
       ))}
     </div>
@@ -44,7 +52,8 @@ function ProjectCard({ p, row, cur }: { p: ProjectInfo; row: AiProjectRow | unde
   const ai = useAi()
   const [open, setOpen] = useState(!!row && row.status !== 'completed')
   const r = projectRate(p, row)
-  const ready = Math.min(...p.milestones.map((m) => m.step)) <= cur
+  const firstStep = Math.min(...p.milestones.map((m) => m.step || 99))
+  const ready = firstStep === 99 || firstStep <= cur
 
   const save = (patch: Partial<AiProjectRow>) => {
     const base: AiProjectRow = row ?? { project_key: p.key, status: 'in_progress', milestones: {}, repo_url: null, demo_url: null, notes: null, completed_at: null, started_at: new Date().toISOString() }
@@ -63,7 +72,7 @@ function ProjectCard({ p, row, cur }: { p: ProjectInfo; row: AiProjectRow | unde
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="font-semibold">{p.title}</span>
-            {row?.status === 'completed' ? <Badge tone="good">완성</Badge> : row ? <Badge tone="info">진행 중</Badge> : !ready ? <Badge>STEP {Math.min(...p.milestones.map((m) => m.step))}부터</Badge> : null}
+            {row?.status === 'completed' ? <Badge tone="good">완성</Badge> : row ? <Badge tone="info">진행 중</Badge> : !ready ? <Badge>STEP {firstStep}부터</Badge> : null}
           </div>
           <div className="text-xs text-zinc-500">{p.desc}</div>
           <Progress value={r.rate} className="mt-2" color="var(--c-4)" />
@@ -78,7 +87,7 @@ function ProjectCard({ p, row, cur }: { p: ProjectInfo; row: AiProjectRow | unde
           <ul className="space-y-2">
             {p.milestones.map((m) => {
               const st = row?.milestones?.[m.key]
-              const locked = m.step > cur
+              const locked = m.step > 0 && m.step > cur
               return (
                 <li key={m.key} className={cx('rounded-lg border p-3', st?.done ? 'border-emerald-200 bg-emerald-50/60 dark:border-emerald-900 dark:bg-emerald-950/20' : 'border-zinc-200 dark:border-zinc-800')}>
                   <div className="flex items-start gap-2">
@@ -92,12 +101,23 @@ function ProjectCard({ p, row, cur }: { p: ProjectInfo; row: AiProjectRow | unde
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-1.5 text-sm font-medium">
                         {m.title}
-                        <Link to={`/ai/step/${m.step}`} className={cx('rounded px-1.5 text-[11px]', locked ? 'bg-zinc-100 text-zinc-500 dark:bg-zinc-800' : 'bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300')}>
-                          STEP {m.step} {STEPS[m.step - 1].title}
-                          {locked ? ' 학습 후' : ''}
-                        </Link>
+                        {m.step > 0 ? (
+                          <Link to={`/ai/step/${m.step}`} className={cx('rounded px-1.5 text-[11px]', locked ? 'bg-zinc-100 text-zinc-500 dark:bg-zinc-800' : 'bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300')}>
+                            STEP {m.step} {stepInfo(m.step).title}
+                            {locked ? ' 학습 후' : ''}
+                          </Link>
+                        ) : (
+                          <span className="rounded bg-zinc-100 px-1.5 text-[11px] text-zinc-500 dark:bg-zinc-800">추가 학습 주제</span>
+                        )}
                       </div>
-                      <ul className="mt-1 list-disc pl-4 text-xs text-zinc-600 dark:text-zinc-400">
+                      {m.commands && m.commands.length > 0 && (
+                        <div className="mt-2 space-y-1">
+                          {m.commands.map((c) => (
+                            <CommandLine key={c} cmd={c} />
+                          ))}
+                        </div>
+                      )}
+                      <ul className="mt-1.5 list-disc pl-4 text-xs text-zinc-600 dark:text-zinc-400">
                         {m.checklist.map((c) => (
                           <li key={c}>{c}</li>
                         ))}

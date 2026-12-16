@@ -5,7 +5,7 @@ import { Badge, Card, Empty, PageTitle, Progress, Stat, cx } from '../components
 import { addMonths, fmtMD, monthGrid, monthStart, todayKST } from '../lib/date'
 import SETUP_SQL from '../../supabase/ai_setup_all.sql?raw'
 import { useAi } from './useAi'
-import { LEVELS, PROJECTS } from './curriculum'
+import { CODE_WRITING_LABEL, LEVELS, PROJECTS, TRACKS } from './curriculum'
 import { dueReviews } from './engine'
 import { currentStep, levelAccuracy, nextLesson, projectRate, secondsByDate, stepProgress, streakDays } from './stats'
 import { buildLessonPrompt, buildWeakPrompt, READ_PROMPT } from './gptPrompt'
@@ -47,7 +47,8 @@ export default function AiHome() {
   const aiDays = aiDates(ai.logs, ai.attempts)
   const studiedDays = [...aiDays].filter((d) => d <= today).length
   const streak = streakDays(ai.logs, ai.attempts)
-  const overall = steps.reduce((s, x) => s + x.rate, 0) / steps.length
+  const required = steps.filter((x) => !x.optional)
+  const overall = required.reduce((s, x) => s + x.rate, 0) / required.length
   const concepts = [...ai.progress.values()].filter((p) => p.kind === 'concept' && p.attempts > 0).sort((a, b) => a.mastery - b.mastery)
   const weak = concepts.filter((p) => p.weak)
   const acc = levelAccuracy(ai.attempts, ai.projects)
@@ -56,7 +57,7 @@ export default function AiHome() {
 
   return (
     <div className="space-y-4">
-      <PageTitle title="AI 개발 공부" sub="Python으로 AI 애플리케이션을 직접 만들고 배포하기" />
+      <PageTitle title="AI 개발 공부" sub="외우기보다 이해하기 — AI와 개발 도구를 실제 프로젝트에 활용하는 힘 기르기" />
       <SaveStatus />
       {ai.error && <p className="text-sm text-red-600">불러오기 오류: {ai.error}</p>}
 
@@ -95,29 +96,46 @@ export default function AiHome() {
       {/* 핵심 지표 */}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Stat label="현재 학습 단계" value={`STEP ${cur}`} hint={steps[cur - 1]?.title} />
-        <Stat label="전체 로드맵 진행률" value={Math.round(overall * 100)} unit="%" hint={`완료 단원 ${steps.reduce((s, x) => s + x.done, 0)}개`} />
+        <Stat label="로드맵 진행률" value={Math.round(overall * 100)} unit="%" hint={`필수 단계 기준 · 완료 단원 ${steps.reduce((s, x) => s + x.done, 0)}개`} />
         <Stat label="공부한 날" value={studiedDays} unit="일" hint={aiDays.has(today) ? '오늘 완료' : '오늘 아직'} />
         <Stat label="연속 학습" value={streak} unit="일" hint={streak ? <span className="inline-flex items-center gap-1"><Flame size={12} className="text-orange-500" />계속 이어가요</span> : '오늘 시작해 보세요'} />
       </div>
 
       {/* 로드맵 */}
-      <Card title="전체 로드맵" sub="12단계 · 앞 단계 내용을 활용하며 점점 어려워져요">
-        <ol className="space-y-1">
-          {steps.map((s) => (
-            <li key={s.step}>
-              <Link to={`/ai/step/${s.step}`} className={cx('flex items-center gap-3 rounded-lg px-2 py-2 hover:bg-zinc-50 dark:hover:bg-zinc-800/50', s.step === cur && 'bg-blue-50 dark:bg-blue-950/30')}>
-                <span className={cx('flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-bold', s.total && s.done === s.total ? 'bg-emerald-600 text-white' : s.step === cur ? 'bg-blue-600 text-white' : 'bg-zinc-100 text-zinc-500 dark:bg-zinc-800')}>
-                  {s.total && s.done === s.total ? <CheckCircle2 size={15} /> : s.step}
-                </span>
-                <div className="min-w-0 flex-1">
-                  <div className="truncate text-sm font-medium">{s.title}</div>
-                  {s.total ? <Progress value={s.rate} className="mt-1 h-1.5" color="var(--c-run)" /> : <div className="text-[11px] text-zinc-400">단원 준비 전 · ChatGPT로 추가</div>}
+      <Card title="전체 로드맵" sub="필수 기초 → (선택) LangChain → AI 에이전트 개발 · STEP 6은 건너뛰어도 STEP 7로 갈 수 있어요">
+        <div className="space-y-4">
+          {TRACKS.map((t) => {
+            const list = steps.filter((x) => x.track === t.track)
+            return (
+              <div key={t.track}>
+                <div className="mb-1 flex items-baseline gap-2 px-2">
+                  <span className="text-xs font-bold text-zinc-700 dark:text-zinc-300">{t.title}</span>
+                  <span className="truncate text-[11px] text-zinc-500">{t.desc}</span>
                 </div>
-                <span className="w-12 text-right text-xs tabular-nums text-zinc-500">{s.total ? `${s.done}/${s.total}` : <Lock size={12} className="ml-auto" />}</span>
-              </Link>
-            </li>
-          ))}
-        </ol>
+                <ol className="space-y-1">
+                  {list.map((s) => (
+                    <li key={s.step}>
+                      <Link to={`/ai/step/${s.step}`} className={cx('flex items-center gap-3 rounded-lg px-2 py-2 hover:bg-zinc-50 dark:hover:bg-zinc-800/50', s.step === cur && 'bg-blue-50 dark:bg-blue-950/30')}>
+                        <span className={cx('flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-bold', s.total && s.done === s.total ? 'bg-emerald-600 text-white' : s.step === cur ? 'bg-blue-600 text-white' : s.optional ? 'border border-dashed border-zinc-300 text-zinc-500 dark:border-zinc-600' : 'bg-zinc-100 text-zinc-500 dark:bg-zinc-800')}>
+                          {s.total && s.done === s.total ? <CheckCircle2 size={15} /> : s.step}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <span className="truncate text-sm font-medium">{s.title}</span>
+                            {s.optional && <Badge>선택</Badge>}
+                            {s.practice === 'tools' && <Badge tone="info">도구 실습</Badge>}
+                          </div>
+                          {s.total ? <Progress value={s.rate} className="mt-1 h-1.5" color="var(--c-run)" /> : <div className="text-[11px] text-zinc-400">단원 준비 전 · ChatGPT로 추가</div>}
+                        </div>
+                        <span className="w-12 text-right text-xs tabular-nums text-zinc-500">{s.total ? `${s.done}/${s.total}` : <Lock size={12} className="ml-auto" />}</span>
+                      </Link>
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            )
+          })}
+        </div>
       </Card>
 
       <div className="grid gap-4 lg:grid-cols-2">
@@ -134,6 +152,17 @@ export default function AiHome() {
                 <Progress value={x.total ? x.correct / x.total : 0} className="mt-1" />
               </li>
             ))}
+            {acc.code.total > 0 && (
+              <li className="text-sm text-zinc-500">
+                <div className="flex items-center gap-2">
+                  <span className="w-5 text-xs font-bold text-zinc-400">+</span>
+                  <span className="flex-1">{CODE_WRITING_LABEL}</span>
+                  <span className="tabular-nums">
+                    {acc.code.correct}/{acc.code.total}
+                  </span>
+                </div>
+              </li>
+            )}
             <li className="text-sm">
               <div className="flex items-center gap-2">
                 <span className="w-5 text-xs font-bold text-zinc-400">L5</span>
@@ -210,7 +239,7 @@ export default function AiHome() {
                   <Link to={`/ai/projects#${p.key}`} className="flex items-center gap-2 hover:underline">
                     <Hammer size={14} className="text-zinc-400" />
                     <span className="flex-1">{p.title}</span>
-                    <span className="text-xs text-zinc-500">STEP {p.steps.join('·')}</span>
+                    <span className="text-xs text-zinc-500">{p.optional ? '선택' : `STEP ${p.steps.join('·')}`}</span>
                     <span className="w-10 text-right tabular-nums">{Math.round(r.rate * 100)}%</span>
                   </Link>
                   <Progress value={r.rate} className="mt-1" color="var(--c-4)" />

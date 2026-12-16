@@ -6,6 +6,7 @@ import { fmtMD, todayKST } from '../lib/date'
 import { useAi, aiApi } from './useAi'
 import { alternativeFor, ck, dueReviews, MAX_Q_LEVEL, pickQuestion, reviewAfter, seenCounts } from './engine'
 import { QuestionView, SaveStatus, useRecorder, useStudyClock } from './parts'
+import { LessonReference } from './reference'
 import type { AiQuestion, AiReview, AttemptMode } from './types'
 
 type Mode = 'review' | 'weak' | 'concept' | 'mixed'
@@ -24,11 +25,12 @@ export default function AiPractice() {
   const ai = useAi()
   const mode = (['review', 'weak', 'concept', 'mixed'].includes(sp.get('mode') ?? '') ? sp.get('mode') : 'mixed') as Mode
   const concept = sp.get('concept')
+  const withCode = sp.get('code') === '1' // 선택: 직접 작성 문제도 포함
   if (ai.loading) return <div className="p-8 text-center text-sm text-zinc-500">불러오는 중…</div>
-  return <Runner key={`${mode}-${concept}`} mode={mode} concept={concept} />
+  return <Runner key={`${mode}-${concept}-${withCode}`} mode={mode} concept={concept} withCode={withCode} />
 }
 
-function Runner({ mode, concept }: { mode: Mode; concept: string | null }) {
+function Runner({ mode, concept, withCode }: { mode: Mode; concept: string | null; withCode: boolean }) {
   const ai = useAi()
   const record = useRecorder()
   const today = todayKST()
@@ -76,7 +78,7 @@ function Runner({ mode, concept }: { mode: Mode; concept: string | null }) {
       const c = plan.concepts[k]
       // 복습 첫 문제는 '복습용' 다른 예시 문제를 우선
       const purposes: AiQuestion['purpose'][] = mode === 'review' && n === 0 ? ['review', 'practice', 'check'] : ['practice', 'review', 'check']
-      const opts = { exclude: used.current, purposes, allowCode: mode === 'concept' || mode === 'weak', seen }
+      const opts = { exclude: used.current, purposes, allowCode: withCode && (mode === 'concept' || mode === 'weak'), seen }
       const lv = Math.min(levelOf(c), MAX_Q_LEVEL)
       const reviewFirst = mode === 'review' && n === 0 ? pickQuestion(ai.catalog, c, lv, { ...opts, only: 'review' }) : undefined
       const q = reviewFirst ?? pickQuestion(ai.catalog, c, lv, opts)
@@ -209,6 +211,11 @@ function Runner({ mode, concept }: { mode: Mode; concept: string | null }) {
             맞춤 연습 더 하기
           </Link>
         </div>
+        {(mode === 'concept' || mode === 'weak') && !withCode && (
+          <Link to={`/ai/practice?mode=${mode}${concept ? `&concept=${concept}` : ''}&code=1`} reloadDocument className="btn-ghost w-full text-xs">
+            선택: 직접 작성 문제도 포함해서 다시 연습하기
+          </Link>
+        )}
       </div>
     )
   }
@@ -233,8 +240,10 @@ function Runner({ mode, concept }: { mode: Mode; concept: string | null }) {
         </span>
       </div>
       <Progress value={Math.min(1, log.filter((x) => x).length / Math.max(1, mainTotal))} />
+      {ai.catalog.lessonMap.get(cur!.q.lesson_key) && <LessonReference key={cur!.q.lesson_key} lesson={ai.catalog.lessonMap.get(cur!.q.lesson_key)!} />}
       <div className="card p-4">
         <QuestionView
+          example={ai.catalog.lessonMap.get(cur!.q.lesson_key)?.example_code}
           key={`${serial}-${cur!.q.question_key}`}
           q={cur!.q}
           label={cur!.label}

@@ -1,7 +1,7 @@
 // 대시보드 계산 (모두 실제 기록에서만 계산)
 import { todayKST } from '../lib/date'
 import { aiDates, streakOf } from '../subjects/studyDays'
-import { PROJECTS, STEPS } from './curriculum'
+import { isOptionalStep, PROJECTS, STEP_COUNT, STEPS } from './curriculum'
 import type { Catalog } from './content'
 import { lk, type ProgressMap } from './engine'
 import type { AiAttempt, AiLesson, AiLog, AiProjectRow } from './types'
@@ -25,7 +25,8 @@ export function nextLesson(cat: Catalog, progress: ProgressMap): { lesson: AiLes
     })
     .sort((a, b) => (progress.get(lk(b.lesson_key))?.last_studied_at ?? '').localeCompare(progress.get(lk(a.lesson_key))?.last_studied_at ?? ''))[0]
   if (inProg) return { lesson: inProg, resume: true }
-  const first = cat.lessons.find((l) => !lessonDone(progress, l))
+  // 선택 단계(STEP 6)는 건너뛰고 다음 필수·에이전트 단계로 — 선택 단원은 필수 단원을 다 끝낸 뒤에만 추천
+  const first = cat.lessons.find((l) => !isOptionalStep(l.step) && !lessonDone(progress, l)) ?? cat.lessons.find((l) => !lessonDone(progress, l))
   return first ? { lesson: first, resume: false } : null
 }
 
@@ -33,7 +34,7 @@ export function currentStep(cat: Catalog, progress: ProgressMap): number {
   const n = nextLesson(cat, progress)
   if (n) return n.lesson.step
   const doneSteps = cat.lessons.filter((l) => lessonDone(progress, l)).map((l) => l.step)
-  return Math.min(12, (doneSteps.length ? Math.max(...doneSteps) : 0) + 1)
+  return Math.min(STEP_COUNT, (doneSteps.length ? Math.max(...doneSteps) : 0) + 1)
 }
 
 export function secondsByDate(logs: AiLog[]): Map<string, number> {
@@ -49,12 +50,14 @@ export function streakDays(logs: AiLog[], attempts: AiAttempt[]): number {
 
 export function levelAccuracy(attempts: AiAttempt[], projects: Map<string, AiProjectRow>) {
   const out = [1, 2, 3, 4].map((lv) => {
-    const xs = attempts.filter((a) => a.level === lv)
+    const xs = attempts.filter((a) => a.level === lv && a.kind !== 'code')
     return { level: lv, total: xs.length, correct: xs.filter((a) => a.correct).length }
   })
+  const codeXs = attempts.filter((a) => a.kind === 'code')
+  const code = { total: codeXs.length, correct: codeXs.filter((a) => a.correct).length }
   const totalM = PROJECTS.reduce((s, p) => s + p.milestones.length, 0)
   const doneM = PROJECTS.reduce((s, p) => s + p.milestones.filter((m) => projects.get(p.key)?.milestones?.[m.key]?.done).length, 0)
-  return { questions: out, project: { done: doneM, total: totalM } }
+  return { questions: out, code, project: { done: doneM, total: totalM } }
 }
 
 export function projectRate(p: (typeof PROJECTS)[number], row: AiProjectRow | undefined) {

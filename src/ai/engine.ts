@@ -65,17 +65,18 @@ export function applyAnswer(prev: AiProgress | undefined, q: AiQuestion, correct
 
 /** 개념에서 가장 높은 문제 레벨 */
 export function conceptMaxLevel(cat: Catalog, concept: string): number {
-  return Math.max(1, ...(cat.byConcept.get(concept) ?? []).map((q) => Math.min(q.level, MAX_Q_LEVEL)))
+  // 직접 작성(code) 문제는 선택 학습이라 레벨 상한 계산에서 뺌 — 객관식·단답만으로도 최고 레벨까지 오를 수 있게
+  return Math.max(1, ...(cat.byConcept.get(concept) ?? []).filter((q) => q.kind !== 'code').map((q) => Math.min(q.level, MAX_Q_LEVEL)))
 }
 
-/** 많이 안 푼(또는 오래전에 푼) 문제를 우선해서 고르기 */
+/** 많이 안 푼(또는 오래전에 푼) 문제를 우선해서 고르기 — 직접 작성 문제는 allowCode: true일 때만 */
 export function pickQuestion(
   cat: Catalog,
   concept: string,
   level: number,
   opts: { exclude: Set<string>; purposes?: AiQuestion['purpose'][]; allowCode?: boolean; seen: Map<string, number>; only?: AiQuestion['purpose'] },
 ): AiQuestion | undefined {
-  const pool = (cat.byConcept.get(concept) ?? []).filter((q) => !opts.exclude.has(q.question_key) && (opts.allowCode !== false || q.kind !== 'code') && q.level <= MAX_Q_LEVEL && (!opts.only || q.purpose === opts.only))
+  const pool = (cat.byConcept.get(concept) ?? []).filter((q) => !opts.exclude.has(q.question_key) && (opts.allowCode === true || q.kind !== 'code') && q.level <= MAX_Q_LEVEL && (!opts.only || q.purpose === opts.only))
   if (!pool.length) return undefined
   const score = (q: AiQuestion) => {
     const pIdx = opts.purposes ? opts.purposes.indexOf(q.purpose) : 0
