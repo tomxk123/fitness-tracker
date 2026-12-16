@@ -9,7 +9,7 @@ import { CodeBlock, OutputBox, QuestionView, SaveStatus, TryRun, useRecorder, us
 import { Checklist, CommandLine, ExplainView, parseExplanation, TermCards } from './explain'
 import { LessonReference, Sandbox } from './reference'
 import { detectLang, shellCommands } from './lang'
-import { CODE_WRITING_LABEL, stepInfo } from './curriculum'
+import { CODE_WRITING_LABEL, isOptionalLesson, stepInfo } from './curriculum'
 import type { AiLesson, AiQuestion, AttemptMode } from './types'
 
 // 진행 위치(lesson_stage 0~7)는 예전과 같은 8단계 — 이름과 내용만 쉬운 방식으로
@@ -118,6 +118,7 @@ function Runner({ lessonKey }: { lessonKey: string }) {
               STEP {lesson.step} · {sameStep.findIndex((l) => l.lesson_key === lessonKey) + 1}/{sameStep.length}단원 · {stage + 1}/8 {SECTIONS[stage]}
             </div>
           </div>
+          {isOptionalLesson(lesson) && <Badge>선택</Badge>}
           {completed && <Badge tone="good">완료한 단원</Badge>}
         </div>
         <div className="mt-2 grid grid-cols-8 gap-1">

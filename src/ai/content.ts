@@ -63,6 +63,7 @@ function toLesson(r: Record<string, unknown>): AiLesson | string {
     ref_docs: refs.filter((x) => x && typeof x === 'object' && isStr((x as { url?: unknown }).url)) as AiLesson['ref_docs'],
     source: isStr(r.source) ? String(r.source) : 'chatgpt',
     batch: (r.batch as string) ?? null,
+    is_optional: r.is_optional === true || r.is_optional === 'true',
   }
 }
 
@@ -108,6 +109,7 @@ export function buildCatalog(dbLessons: Record<string, unknown>[], dbQuestions: 
     const l = toLesson(r)
     if (typeof l === 'string') invalid.push({ table: 'ai_lessons', key: String(r.lesson_key ?? r.id), reason: l })
     else if (l.source !== 'builtin' || !lessonMap.has(l.lesson_key)) lessonMap.set(l.lesson_key, l) // 기본 콘텐츠는 사이트 코드가 최신본
+    else lessonMap.set(l.lesson_key, { ...lessonMap.get(l.lesson_key)!, is_optional: l.is_optional }) // 단, 선택 여부는 DB 설정을 따름
   }
   const qMap = new Map<string, AiQuestion>(BUILTIN_QUESTIONS.map((q) => [q.question_key, q]))
   for (const r of dbQuestions) {

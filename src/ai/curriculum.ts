@@ -17,13 +17,13 @@ export interface StepInfo {
 }
 
 export const TRACKS: { track: Track; title: string; desc: string }[] = [
-  { track: 'core', title: '필수 기초', desc: 'AI 개발에 꼭 필요한 기본 지식 (STEP 1~5)' },
-  { track: 'optional', title: '선택 학습', desc: '필요할 때 골라서 — 건너뛰어도 다음 단계로 갈 수 있어요' },
+  { track: 'core', title: '필수 기초', desc: 'AI 핵심 개념과 용어 (STEP 2~5)' },
+  { track: 'optional', title: '선택 학습', desc: '필요할 때 골라서 — 안 해도 다음 단계로 가고, 필수 진도율에도 들어가지 않아요' },
   { track: 'agentic', title: 'AI 에이전트 개발', desc: 'AI 코딩 도구로 실제 프로젝트를 만드는 방법 (STEP 7~12)' },
 ]
 
 export const STEPS: StepInfo[] = [
-  { step: 1, track: 'core', practice: 'python', title: 'Python 및 AI 개발 기초', goal: 'AI 앱 코드에 자주 나오는 파이썬 문법을 읽고, 조금 고쳐 쓸 수 있다', topics: ['변수와 자료형', '리스트·딕셔너리(메시지 구조)', '조건문·반복문', '함수', 'JSON·예외 처리', '가상환경·패키지·API 키 관리'] },
+  { step: 1, track: 'optional', optional: true, practice: 'python', title: 'Python 및 AI 개발 기초 (선택)', goal: 'AI 앱 코드에 자주 나오는 파이썬 문법을 읽고, 조금 고쳐 쓸 수 있다 — C#·Java 경험이 있으면 필요한 부분만', topics: ['변수와 자료형', '리스트·딕셔너리(메시지 구조)', '조건문·반복문', '함수', 'JSON·예외 처리', '가상환경·패키지·API 키 관리'] },
   { step: 2, track: 'core', practice: 'python', title: 'LLM의 원리와 토큰, 컨텍스트', goal: 'AI가 글을 만드는 방식과 토큰·컨텍스트 한도를 이해하고 비용과 길이를 어림할 수 있다', topics: ['다음 토큰 예측', '토큰과 토큰 수', '컨텍스트 윈도우', 'temperature 등 생성 설정', '환각과 한계'] },
   { step: 3, track: 'core', practice: 'python', title: 'LLM API 사용법', goal: '코드에서 AI를 불러 쓰는 흐름(요청 → 응답 → 오류 처리)을 이해하고 예제를 고쳐 쓸 수 있다', topics: ['API 요청과 공식 SDK', '메시지 역할(system·user·assistant)', '응답 구조와 사용량', '스트리밍', '오류·재시도·속도 제한'] },
   { step: 4, track: 'core', practice: 'python', title: '프롬프트 엔지니어링', goal: '원하는 결과가 안정적으로 나오도록 지시문을 쓰고 고칠 수 있다', topics: ['명확한 지시와 조건', '예시 보여 주기(few-shot)', '시스템 프롬프트와 역할', '단계적으로 생각하게 하기', '프롬프트 비교·개선'] },
@@ -70,6 +70,8 @@ export const STEPS: StepInfo[] = [
 export const STEP_COUNT = STEPS.length
 export const stepInfo = (n: number): StepInfo => STEPS[Math.max(1, Math.min(STEP_COUNT, n)) - 1]
 export const isOptionalStep = (n: number) => !!stepInfo(n).optional
+/** 선택 단원: DB의 is_optional=true 이거나 선택 단계(STEP 1 Python · STEP 6 LangChain)에 속한 단원 */
+export const isOptionalLesson = (l: { step: number; is_optional?: boolean }) => !!l.is_optional || isOptionalStep(l.step)
 export const isToolStep = (n: number) => stepInfo(n).practice === 'tools'
 
 // 난이도: 객관식 개념 확인 → 결과 예측 → 고치기·오류 원인 → 상황별 문제 해결 → 프로젝트

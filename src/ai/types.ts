@@ -33,6 +33,8 @@ export interface AiLesson {
   ref_docs: RefDoc[]
   source: string
   batch?: string | null
+  /** ai_lessons.is_optional — 선택 단원 (다음 단계 진입·필수 진도율에서 제외) */
+  is_optional?: boolean
 }
 
 export interface AiQuestion {

@@ -1,7 +1,7 @@
 // 대시보드 계산 (모두 실제 기록에서만 계산)
 import { todayKST } from '../lib/date'
 import { aiDates, streakOf } from '../subjects/studyDays'
-import { isOptionalStep, PROJECTS, STEP_COUNT, STEPS } from './curriculum'
+import { isOptionalLesson, PROJECTS, STEP_COUNT, STEPS } from './curriculum'
 import type { Catalog } from './content'
 import { lk, type ProgressMap } from './engine'
 import type { AiAttempt, AiLesson, AiLog, AiProjectRow } from './types'
@@ -12,8 +12,20 @@ export function stepProgress(cat: Catalog, progress: ProgressMap) {
   return STEPS.map((s) => {
     const ls = cat.lessons.filter((l) => l.step === s.step)
     const done = ls.filter((l) => lessonDone(progress, l)).length
-    return { ...s, lessons: ls, total: ls.length, done, rate: ls.length ? done / ls.length : 0 }
+    const req = ls.filter((l) => !isOptionalLesson(l))
+    const reqDone = req.filter((l) => lessonDone(progress, l)).length
+    // 단계 전체가 선택이거나, 단원이 모두 선택 단원이면 선택 단계로 표시
+    const optional = !!s.optional || (ls.length > 0 && req.length === 0)
+    return { ...s, optional, lessons: ls, total: ls.length, done, rate: ls.length ? done / ls.length : 0, reqTotal: req.length, reqDone }
   })
+}
+
+/** 필수 진도율: 선택 단원(is_optional · STEP 1 · STEP 6)을 뺀 등록된 단원 기준 */
+export function requiredProgress(cat: Catalog, progress: ProgressMap) {
+  const req = cat.lessons.filter((l) => !isOptionalLesson(l))
+  const done = req.filter((l) => lessonDone(progress, l)).length
+  const opt = cat.lessons.filter((l) => isOptionalLesson(l))
+  return { total: req.length, done, rate: req.length ? done / req.length : 0, optTotal: opt.length, optDone: opt.filter((l) => lessonDone(progress, l)).length }
 }
 
 /** 지금 공부할 단원: 진행 중인 단원 → 순서상 첫 미완료 단원 */
@@ -25,16 +37,17 @@ export function nextLesson(cat: Catalog, progress: ProgressMap): { lesson: AiLes
     })
     .sort((a, b) => (progress.get(lk(b.lesson_key))?.last_studied_at ?? '').localeCompare(progress.get(lk(a.lesson_key))?.last_studied_at ?? ''))[0]
   if (inProg) return { lesson: inProg, resume: true }
-  // 선택 단계(STEP 6)는 건너뛰고 다음 필수·에이전트 단계로 — 선택 단원은 필수 단원을 다 끝낸 뒤에만 추천
-  const first = cat.lessons.find((l) => !isOptionalStep(l.step) && !lessonDone(progress, l)) ?? cat.lessons.find((l) => !lessonDone(progress, l))
+  // 선택 단원(is_optional · STEP 1 · STEP 6)은 건너뛰고 다음 필수 단원으로 — 선택 단원은 필수 단원을 다 끝낸 뒤에만 추천
+  const first = cat.lessons.find((l) => !isOptionalLesson(l) && !lessonDone(progress, l)) ?? cat.lessons.find((l) => !lessonDone(progress, l))
   return first ? { lesson: first, resume: false } : null
 }
 
 export function currentStep(cat: Catalog, progress: ProgressMap): number {
   const n = nextLesson(cat, progress)
   if (n) return n.lesson.step
-  const doneSteps = cat.lessons.filter((l) => lessonDone(progress, l)).map((l) => l.step)
-  return Math.min(STEP_COUNT, (doneSteps.length ? Math.max(...doneSteps) : 0) + 1)
+  const doneSteps = cat.lessons.filter((l) => !isOptionalLesson(l) && lessonDone(progress, l)).map((l) => l.step)
+  const firstRequired = STEPS.find((s) => !s.optional)?.step ?? 1
+  return Math.min(STEP_COUNT, doneSteps.length ? Math.max(...doneSteps) + 1 : firstRequired)
 }
 
 export function secondsByDate(logs: AiLog[]): Map<string, number> {

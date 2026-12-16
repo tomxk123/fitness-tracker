@@ -1,13 +1,13 @@
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { AlertTriangle, ArrowRight, BrainCircuit, CalendarClock, CheckCircle2, ChevronLeft, ChevronRight, Check, Copy, Flame, Hammer, Lock, Play, Repeat, Target } from 'lucide-react'
+import { AlertTriangle, ArrowRight, BookOpenCheck, BrainCircuit, CalendarClock, CheckCircle2, ChevronLeft, ChevronRight, Check, Copy, Flame, Hammer, Lock, Play, Repeat, Target } from 'lucide-react'
 import { Badge, Card, Empty, PageTitle, Progress, Stat, cx } from '../components/ui'
 import { addMonths, fmtMD, monthGrid, monthStart, todayKST } from '../lib/date'
 import SETUP_SQL from '../../supabase/ai_setup_all.sql?raw'
 import { useAi } from './useAi'
 import { CODE_WRITING_LABEL, LEVELS, PROJECTS, TRACKS } from './curriculum'
 import { dueReviews } from './engine'
-import { currentStep, levelAccuracy, nextLesson, projectRate, secondsByDate, stepProgress, streakDays } from './stats'
+import { currentStep, levelAccuracy, nextLesson, projectRate, requiredProgress, secondsByDate, stepProgress, streakDays } from './stats'
 import { buildLessonPrompt, buildWeakPrompt, READ_PROMPT } from './gptPrompt'
 import { SaveStatus } from './parts'
 import { aiDates } from '../subjects/studyDays'
@@ -47,8 +47,14 @@ export default function AiHome() {
   const aiDays = aiDates(ai.logs, ai.attempts)
   const studiedDays = [...aiDays].filter((d) => d <= today).length
   const streak = streakDays(ai.logs, ai.attempts)
-  const required = steps.filter((x) => !x.optional)
-  const overall = required.reduce((s, x) => s + x.rate, 0) / required.length
+  const req = requiredProgress(ai.catalog, ai.progress)
+  // 로드맵: 단계 순서대로, 트랙이 바뀌는 곳마다 묶음 제목 (선택 1 · 필수 2~5 · 선택 6 · 에이전트 7~12)
+  const groups = steps.reduce<{ track: (typeof steps)[number]['track']; items: typeof steps }[]>((g, s) => {
+    const t = s.optional ? 'optional' : s.track
+    if (g.length && g[g.length - 1].track === t) g[g.length - 1].items.push(s)
+    else g.push({ track: t, items: [s] })
+    return g
+  }, [])
   const concepts = [...ai.progress.values()].filter((p) => p.kind === 'concept' && p.attempts > 0).sort((a, b) => a.mastery - b.mastery)
   const weak = concepts.filter((p) => p.weak)
   const acc = levelAccuracy(ai.attempts, ai.projects)
@@ -90,24 +96,26 @@ export default function AiHome() {
           )}
           {weak.length > 0 && <RecRow to="/ai/practice?mode=weak" icon={<AlertTriangle size={18} className="text-amber-600" />} title={`취약 개념 ${weak.length}개 다시 연습`} sub={weak.map((p) => cTitle(p.key.slice(8))).join(', ')} cta="연습" />}
           {concepts.length > 0 && due.length === 0 && <RecRow to="/ai/practice?mode=mixed" icon={<BrainCircuit size={18} className="text-violet-600" />} title="맞춤 연습" sub="이해도가 낮은 개념부터 레벨에 맞는 문제" cta="연습" />}
+          <RecRow to="/ai/terms" icon={<BookOpenCheck size={18} className="text-amber-600" />} title="AI 핵심 용어 모아 보기" sub="단원별 용어 풀이를 한곳에서 — 뜻을 가리고 떠올려 보기" cta="보기" />
         </div>
       </section>
 
       {/* 핵심 지표 */}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Stat label="현재 학습 단계" value={`STEP ${cur}`} hint={steps[cur - 1]?.title} />
-        <Stat label="로드맵 진행률" value={Math.round(overall * 100)} unit="%" hint={`필수 단계 기준 · 완료 단원 ${steps.reduce((s, x) => s + x.done, 0)}개`} />
+        <Stat label="필수 진도율" value={Math.round(req.rate * 100)} unit="%" hint={`필수 단원 ${req.done}/${req.total} · 선택 ${req.optDone}/${req.optTotal}`} />
         <Stat label="공부한 날" value={studiedDays} unit="일" hint={aiDays.has(today) ? '오늘 완료' : '오늘 아직'} />
         <Stat label="연속 학습" value={streak} unit="일" hint={streak ? <span className="inline-flex items-center gap-1"><Flame size={12} className="text-orange-500" />계속 이어가요</span> : '오늘 시작해 보세요'} />
       </div>
 
       {/* 로드맵 */}
-      <Card title="전체 로드맵" sub="필수 기초 → (선택) LangChain → AI 에이전트 개발 · STEP 6은 건너뛰어도 STEP 7로 갈 수 있어요">
+      <Card title="전체 로드맵" sub="필수는 STEP 2부터 · 선택 학습(STEP 1 Python 문법, STEP 6 LangChain)은 건너뛰어도 다음 단계로 가요">
         <div className="space-y-4">
-          {TRACKS.map((t) => {
-            const list = steps.filter((x) => x.track === t.track)
+          {groups.map((g, gi) => {
+            const t = TRACKS.find((x) => x.track === g.track)!
+            const list = g.items
             return (
-              <div key={t.track}>
+              <div key={gi}>
                 <div className="mb-1 flex items-baseline gap-2 px-2">
                   <span className="text-xs font-bold text-zinc-700 dark:text-zinc-300">{t.title}</span>
                   <span className="truncate text-[11px] text-zinc-500">{t.desc}</span>
@@ -116,18 +124,19 @@ export default function AiHome() {
                   {list.map((s) => (
                     <li key={s.step}>
                       <Link to={`/ai/step/${s.step}`} className={cx('flex items-center gap-3 rounded-lg px-2 py-2 hover:bg-zinc-50 dark:hover:bg-zinc-800/50', s.step === cur && 'bg-blue-50 dark:bg-blue-950/30')}>
-                        <span className={cx('flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-bold', s.total && s.done === s.total ? 'bg-emerald-600 text-white' : s.step === cur ? 'bg-blue-600 text-white' : s.optional ? 'border border-dashed border-zinc-300 text-zinc-500 dark:border-zinc-600' : 'bg-zinc-100 text-zinc-500 dark:bg-zinc-800')}>
-                          {s.total && s.done === s.total ? <CheckCircle2 size={15} /> : s.step}
+                        <span className={cx('flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-bold', stepDone(s) ? 'bg-emerald-600 text-white' : s.step === cur ? 'bg-blue-600 text-white' : s.optional ? 'border border-dashed border-zinc-300 text-zinc-500 dark:border-zinc-600' : 'bg-zinc-100 text-zinc-500 dark:bg-zinc-800')}>
+                          {stepDone(s) ? <CheckCircle2 size={15} /> : s.step}
                         </span>
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-1.5">
                             <span className="truncate text-sm font-medium">{s.title}</span>
                             {s.optional && <Badge>선택</Badge>}
+                            {!s.optional && s.total > s.reqTotal && <Badge>선택 단원 {s.total - s.reqTotal}개</Badge>}
                             {s.practice === 'tools' && <Badge tone="info">도구 실습</Badge>}
                           </div>
-                          {s.total ? <Progress value={s.rate} className="mt-1 h-1.5" color="var(--c-run)" /> : <div className="text-[11px] text-zinc-400">단원 준비 전 · ChatGPT로 추가</div>}
+                          {s.total ? <Progress value={s.optional || !s.reqTotal ? s.rate : s.reqDone / s.reqTotal} className="mt-1 h-1.5" color={s.optional ? 'var(--c-4)' : 'var(--c-run)'} /> : <div className="text-[11px] text-zinc-400">단원 준비 전 · ChatGPT로 추가</div>}
                         </div>
-                        <span className="w-12 text-right text-xs tabular-nums text-zinc-500">{s.total ? `${s.done}/${s.total}` : <Lock size={12} className="ml-auto" />}</span>
+                        <span className="w-12 text-right text-xs tabular-nums text-zinc-500">{s.total ? (s.optional ? `${s.done}/${s.total}` : `${s.reqDone}/${s.reqTotal}`) : <Lock size={12} className="ml-auto" />}</span>
                       </Link>
                     </li>
                   ))}
@@ -267,6 +276,8 @@ export default function AiHome() {
     </div>
   )
 }
+
+const stepDone = (s: { optional: boolean; total: number; done: number; reqTotal: number; reqDone: number }) => (s.optional ? s.total > 0 && s.done === s.total : s.reqTotal > 0 && s.reqDone === s.reqTotal)
 
 function countBy(xs: string[]) {
   const m = new Map<string, number>()

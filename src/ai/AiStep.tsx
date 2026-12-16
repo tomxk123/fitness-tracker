@@ -3,7 +3,7 @@ import { ArrowLeft, CheckCircle2, ChevronRight, Circle, ExternalLink, PlayCircle
 import { Badge, Card, PageTitle } from '../components/ui'
 import { todayKST } from '../lib/date'
 import { useAi } from './useAi'
-import { PROJECTS, STEP_COUNT, stepInfo } from './curriculum'
+import { isOptionalLesson, PROJECTS, STEP_COUNT, stepInfo } from './curriculum'
 import { lk } from './engine'
 import { buildLessonPrompt, buildRewritePrompt } from './gptPrompt'
 import { CopyButton } from './AiHome'
@@ -35,7 +35,9 @@ export default function AiStep() {
       {s.optional && (
         <div className="flex flex-wrap items-center gap-2 rounded-xl border border-dashed border-zinc-300 p-3 text-sm dark:border-zinc-700">
           <Badge>선택 학습</Badge>
-          <span className="min-w-0 flex-1 text-zinc-600 dark:text-zinc-400">필요할 때 골라서 공부해요. 이 단계를 마치지 않아도 다음 단계로 진행할 수 있어요.</span>
+          <span className="min-w-0 flex-1 text-zinc-600 dark:text-zinc-400">
+            필요할 때 골라서 공부해요. 이 단계를 마치지 않아도 다음 단계로 진행할 수 있고, 필수 진도율에도 들어가지 않아요.{step === 1 && ' C#·Java를 다뤄 봤다면 모르는 문법이 나올 때만 찾아보면 돼요.'}
+          </span>
           <Link to={`/ai/step/${step + 1}`} className="btn-outline px-2.5 py-1 text-xs">
             <SkipForward size={14} /> 건너뛰고 STEP {step + 1}로
           </Link>
@@ -79,6 +81,7 @@ export default function AiStep() {
                         {done ? '완료' : started ? `${STAGE[p!.lesson_stage]}까지 진행` : `약 ${l.est_minutes}분`} · {l.goal}
                       </div>
                     </div>
+                    {!s.optional && isOptionalLesson(l) && <Badge>선택</Badge>}
                     {l.source !== 'builtin' && <Badge tone="info">ChatGPT</Badge>}
                     <ChevronRight size={16} className="text-zinc-400" />
                   </Link>

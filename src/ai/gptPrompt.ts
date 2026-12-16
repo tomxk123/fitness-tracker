@@ -2,8 +2,11 @@
 import { STEPS, stepInfo } from './curriculum'
 import type { Catalog } from './content'
 
-const WRITING_GUIDE = `[설명 쓰는 법 — 가장 중요]
-  - 처음 배우는 사람 기준. 전문 용어는 처음 나올 때 쉬운 한국어로 풀고 일상 비유를 붙여 주세요. (예: "API = 식당 주문 창구")
+const WRITING_GUIDE = `[학습자] C#·Java 개발 경험이 있어요. 변수·반복문·클래스 같은 프로그래밍 기초는 설명하지 말고, Python 코드가 나오면 C#/Java와 다른 점만 한 줄로 짚어 주세요.
+  학습 중심은 코드 암기가 아니라 AI 핵심 용어·개념 이해와 실제 개발 도구 활용이에요.
+
+[설명 쓰는 법 — 가장 중요]
+  - AI 분야는 처음 배우는 사람 기준. 전문 용어는 처음 나올 때 쉬운 한국어로 풀고 일상 비유를 붙여 주세요. (예: "API = 식당 주문 창구")
   - 한 문단은 2~4문장, 한 단원에는 한 개념만.
   - explanation은 아래 구역을 이 순서와 제목 그대로 써 주세요 (사이트가 제목을 보고 상자·그림으로 보여 줘요):
       (첫 부분) 이 개념이 무엇인지 쉬운 설명
@@ -49,6 +52,7 @@ const TABLE_GUIDE = `[테이블 규칙 — Supabase public 스키마, user_id는
   est_minutes 10~20
   explanation · analogy · example_code · example_output · line_notes · summary (아래 규칙)
   ref_docs     jsonb [{"title": "문서 이름", "url": "공식 문서 주소", "checked_on": "YYYY-MM-DD"}]
+  is_optional  선택 단원이면 true (STEP 1 Python 문법 · STEP 6 LangChain 단원은 true, 그 밖은 false)
   source 'chatgpt', batch 오늘 날짜
 2) ai_questions (문제 여러 행, lesson_key·concept_key·step은 단원과 같게)
   question_key '{lesson_key}_{짧은키}' 예: 's7_l3_c1'
@@ -60,6 +64,7 @@ const TABLE_GUIDE = `[테이블 규칙 — Supabase public 스키마, user_id는
 export function buildLessonPrompt(step: number, cat: Catalog, today: string): string {
   const s = stepInfo(step)
   const prev = STEPS.filter((x) => x.step < step && !x.optional).map((x) => `STEP ${x.step} ${x.title}`).join(', ')
+  const optionalNote = s.optional ? `\n[선택 학습] 이 단계 단원은 is_optional = true로 저장해 줘.` : ''
   const have = cat.lessons.filter((l) => l.step === step)
   const nextSeq = have.length ? Math.max(...have.map((l) => l.seq)) + 1 : 1
   const tools = s.practice === 'tools'
@@ -69,7 +74,7 @@ export function buildLessonPrompt(step: number, cat: Catalog, today: string): st
 [이번 단계] STEP ${step}. ${s.title}${s.optional ? ' (선택 학습)' : ''} — ${s.goal}
 [이 단계에서 다룰 주제] ${s.topics.join(' / ')}
 [이미 배운 단계] ${prev || '없음'}
-[이 단계에 이미 있는 단원] ${have.length ? have.map((l) => `${l.lesson_key} ${l.title}`).join(', ') : '없음'}
+[이 단계에 이미 있는 단원] ${have.length ? have.map((l) => `${l.lesson_key} ${l.title}`).join(', ') : '없음'}${optionalNote}
 ${s.refs?.length ? `[먼저 확인할 공식 자료] ${s.refs.map((r) => `${r.title} ${r.url}`).join(' · ')}\n` : ''}
 할 일: 위 주제 중 아직 없는 다음 주제로 단원 1개(lesson_key 's${step}_l${nextSeq}', seq ${nextSeq})와 문제를 만들어 ai_lessons, ai_questions에 insert 해 줘.
 
