@@ -2,11 +2,12 @@ import { useMemo, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { ArrowLeft, BookOpen, BrainCircuit, CheckCircle2, ChevronLeft, ChevronRight, Circle, ClipboardCheck, Copy, Headphones, Lock, LockOpen, Pencil, Play, Plus, RefreshCw, Repeat, Target, Trash2, Trophy, XCircle } from 'lucide-react'
 import { Badge, Card, ErrorText, Field, Hint, Input, Modal, PageTitle, Progress, Segmented, Select, Textarea, cx } from '../components/ui'
+import { gtelpDates, thisWeek } from '../subjects/studyDays'
 import { addDays, addMonths, diffDays, fmtDateTimeKST, fmtFull, fmtMD, monthGrid, monthStart, weekDays, weekStart, weekdayKo } from '../lib/date'
 import PLAN_SQL from '../../supabase/07_study_plan.sql?raw'
 import { studyApi, useStudy, normExam } from './useStudy'
 import { usePlan, useRecalc, useStartTask } from './planHooks'
-import { SECTION_LABEL, SKILL_STATE_LABEL, dayAttempts, daySeconds, defaultStrategy, grammarNeeded, phasesOf, type Section } from './planner'
+import { SECTION_LABEL, SKILL_STATE_LABEL, dayAttempts, defaultStrategy, grammarNeeded, phasesOf, type Section } from './planner'
 import { AREA_LABEL, EXAM_TYPE_LABEL, KIND_LABEL, PHASE_LABEL, PREP_LABEL, PRIORITY_LABEL, isOpenExam, type Area, type DailyPlan, type ExamType, type PlanTask, type PrepStatus, type StudyExam, type TaskKind } from './goals'
 import { CONCEPT_MAP, CURRICULUM } from './content'
 import { fmtHM } from './stats'
@@ -111,8 +112,8 @@ function Dashboard({ plan, onEdit }: { plan: Plan; onEdit: () => void }) {
   const ws = weekStart(today)
   const weekTasks = plan.tasks.filter((t) => t.plan_date >= ws && t.plan_date <= today && t.kind !== 'ai' && t.status !== 'skipped')
   const weekDone = weekTasks.filter((t) => plan.evalOf(t).p >= 1).length
-  const weekPlans = plan.plans.filter((p) => p.plan_date >= ws && p.plan_date <= today)
-  const weekStudyDays = weekPlans.filter((p) => p.plan_date <= plan.today && (daySeconds(plan.dayData, p.plan_date) >= 60 || dayAttempts(plan.dayData, p.plan_date).length > 0)).length
+  const studiedSet = gtelpDates(plan.dayData.sessions, plan.dayData.attempts, plan.st.mockAttempts)
+  const weekStudyDays = thisWeek(today).filter((d) => d <= today && studiedSet.has(d)).length
   const todayTasks = plan.todayPlan ? plan.tasksOf(plan.todayPlan.id) : []
   const rec = todayTasks.find((t) => t.kind !== 'ai' && plan.evalOf(t).p < 1)
   const area = (s: Section) => ready[s]
@@ -337,7 +338,7 @@ function DayDetail({ plan, date }: { plan: Plan; date: string }) {
   const [result, setResult] = useState<PlanTask | null>(null)
   const isToday = date === plan.today
   const at = dayAttempts(plan.dayData, date).filter((a) => a.mode !== 'card')
-  const sec = daySeconds(plan.dayData, date)
+  const studiedDay = gtelpDates(plan.dayData.sessions, plan.dayData.attempts, plan.st.mockAttempts).has(date)
   const ai = plan.aiByDate.get(date) ?? 0
   const grammarSkills = [...new Set(tasks.flatMap((t) => t.skills))]
   const grammarCount = tasks.filter((t) => t.area === 'grammar').reduce((a, t) => a + (t.planned_count ?? 0), 0)
@@ -381,7 +382,7 @@ function DayDetail({ plan, date }: { plan: Plan; date: string }) {
           )}
           <div className="mt-3 grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
             <Info label="예상 공부 시간" value={`${p.planned_minutes}분`} />
-            <Info label="공부 여부" value={date > plan.today ? '-' : sec >= 60 || at.length > 0 || done > 0 ? '✓ 공부했어요' : '안 했어요'} />
+            <Info label="공부 여부" value={date > plan.today ? '-' : studiedDay || done > 0 ? '✓ 공부했어요' : '안 했어요'} />
             <Info label="완료" value={`${done}/${study.length} 항목`} />
             <Info label="정답률" value={at.length ? `${Math.round((at.filter((a) => a.correct).length / at.length) * 100)}% (${at.length}문제)` : '-'} />
             <Info label="문법 유형" value={grammarSkills.length ? grammarSkills.map((s) => CONCEPT_MAP.get(s)?.title ?? s).join(', ') : '혼합·실전'} wide />

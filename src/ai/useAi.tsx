@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { supabase } from '../lib/supabase'
+import { fetchNewestFirst } from '../lib/fetchAll'
 import { useAuth } from '../hooks/useAuth'
 import { buildCatalog, builtinSyncRows, type Catalog } from './content'
 import type { ProgressMap } from './engine'
@@ -65,10 +66,10 @@ export function AiProvider({ children }: { children: ReactNode }) {
         supabase.from('ai_lessons').select('*').eq('active', true),
         supabase.from('ai_questions').select('*').eq('active', true),
         supabase.from('ai_progress').select('*'),
-        supabase.from('ai_attempts').select('*').order('answered_at', { ascending: true }).limit(10000),
+        fetchNewestFirst((a, b) => supabase.from('ai_attempts').select('*').order('answered_at', { ascending: false }).range(a, b)),
         supabase.from('ai_reviews').select('*'),
         supabase.from('ai_projects').select('*'),
-        supabase.from('ai_study_logs').select('*').order('study_date', { ascending: true }).limit(10000),
+        fetchNewestFirst((a, b) => supabase.from('ai_study_logs').select('*').order('study_date', { ascending: false }).order('started_at', { ascending: false }).range(a, b)),
       ])
       const dbL = check(les) as Record<string, unknown>[]
       const dbQ = check(qs) as Record<string, unknown>[]

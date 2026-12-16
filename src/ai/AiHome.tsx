@@ -10,6 +10,7 @@ import { dueReviews } from './engine'
 import { currentStep, levelAccuracy, nextLesson, projectRate, secondsByDate, stepProgress, streakDays } from './stats'
 import { buildLessonPrompt, buildWeakPrompt, READ_PROMPT } from './gptPrompt'
 import { SaveStatus } from './parts'
+import { aiDates } from '../subjects/studyDays'
 
 export function CopyButton({ text, label, className }: { text: string; label: string; className?: string }) {
   const [state, setState] = useState<'idle' | 'ok' | 'fail'>('idle')
@@ -43,8 +44,8 @@ export default function AiHome() {
   const due = dueReviews(ai.reviews, today)
   const upcoming = ai.reviews.filter((r) => r.status === 'pending' && r.due_on > today).sort((a, b) => a.due_on.localeCompare(b.due_on))
   const byDate = secondsByDate(ai.logs)
-  const studiedDays = new Set([...[...byDate].filter(([, v]) => v >= 60).map(([d]) => d), ...ai.attempts.map((a) => a.study_date)]).size
-  const todaySec = byDate.get(today) ?? 0
+  const aiDays = aiDates(ai.logs, ai.attempts)
+  const studiedDays = [...aiDays].filter((d) => d <= today).length
   const streak = streakDays(ai.logs, ai.attempts)
   const overall = steps.reduce((s, x) => s + x.rate, 0) / steps.length
   const concepts = [...ai.progress.values()].filter((p) => p.kind === 'concept' && p.attempts > 0).sort((a, b) => a.mastery - b.mastery)
@@ -66,7 +67,7 @@ export default function AiHome() {
             <Target size={15} /> 오늘의 추천 학습
           </div>
           <div className="mt-1 text-sm opacity-80">
-            {todaySec >= 60 || todayAttempts.length ? '오늘 공부 ✓' : '오늘은 아직이에요'} · 문제 {todayAttempts.length}개 ({todayAttempts.filter((a) => a.correct).length} 정답)
+            {aiDays.has(today) ? '오늘 공부 ✓' : '오늘은 아직이에요'} · 문제 {todayAttempts.length}개 ({todayAttempts.filter((a) => a.correct).length} 정답)
           </div>
         </div>
         <div className="divide-y divide-zinc-100 dark:divide-zinc-800">
@@ -95,7 +96,7 @@ export default function AiHome() {
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Stat label="현재 학습 단계" value={`STEP ${cur}`} hint={steps[cur - 1]?.title} />
         <Stat label="전체 로드맵 진행률" value={Math.round(overall * 100)} unit="%" hint={`완료 단원 ${steps.reduce((s, x) => s + x.done, 0)}개`} />
-        <Stat label="공부한 날" value={studiedDays} unit="일" hint={todaySec >= 60 || todayAttempts.length ? '오늘 완료' : '오늘 아직'} />
+        <Stat label="공부한 날" value={studiedDays} unit="일" hint={aiDays.has(today) ? '오늘 완료' : '오늘 아직'} />
         <Stat label="연속 학습" value={streak} unit="일" hint={streak ? <span className="inline-flex items-center gap-1"><Flame size={12} className="text-orange-500" />계속 이어가요</span> : '오늘 시작해 보세요'} />
       </div>
 

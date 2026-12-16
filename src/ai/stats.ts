@@ -1,5 +1,6 @@
 // 대시보드 계산 (모두 실제 기록에서만 계산)
-import { addDays, todayKST } from '../lib/date'
+import { todayKST } from '../lib/date'
+import { aiDates, streakOf } from '../subjects/studyDays'
 import { PROJECTS, STEPS } from './curriculum'
 import type { Catalog } from './content'
 import { lk, type ProgressMap } from './engine'
@@ -43,16 +44,7 @@ export function secondsByDate(logs: AiLog[]): Map<string, number> {
 
 /** 연속 학습 일수: 공부 시간 1분 이상 또는 문제를 푼 날 기준, 오늘 아직 안 했으면 어제부터 셈 */
 export function streakDays(logs: AiLog[], attempts: AiAttempt[]): number {
-  const byDate = secondsByDate(logs)
-  const days = new Set<string>([...[...byDate].filter(([, s]) => s >= 60).map(([d]) => d), ...attempts.map((a) => a.study_date)])
-  let d = todayKST()
-  if (!days.has(d)) d = addDays(d, -1)
-  let n = 0
-  while (days.has(d)) {
-    n += 1
-    d = addDays(d, -1)
-  }
-  return n
+  return streakOf(aiDates(logs, attempts), todayKST())
 }
 
 export function levelAccuracy(attempts: AiAttempt[], projects: Map<string, AiProjectRow>) {

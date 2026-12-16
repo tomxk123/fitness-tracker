@@ -1,6 +1,7 @@
 // 한국사 학습 데이터 (kh_* 테이블 — 다른 과목과 완전히 분리)
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { supabase } from '../lib/supabase'
+import { fetchNewestFirst } from '../lib/fetchAll'
 import { useAuth } from '../hooks/useAuth'
 import { todayKST } from '../lib/date'
 import { buildCatalog, normConcept, normQuestion, normUnit, type Catalog } from './engine'
@@ -97,7 +98,7 @@ export function HistoryProvider({ children }: { children: ReactNode }) {
         supabase.from('kh_concepts').select('*'),
         supabase.from('kh_questions').select('*'),
         supabase.from('kh_progress').select('*'),
-        supabase.from('kh_attempts').select('*').order('answered_at', { ascending: true }).limit(20000),
+        fetchNewestFirst((a, b) => supabase.from('kh_attempts').select('*').order('answered_at', { ascending: false }).range(a, b)),
         supabase.from('kh_unit_progress').select('*'),
         supabase.from('kh_sessions').select('*').gte('started_at', since).order('started_at', { ascending: true }),
         supabase.from('kh_settings').select('*').maybeSingle(),

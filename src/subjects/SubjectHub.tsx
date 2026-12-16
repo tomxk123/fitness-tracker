@@ -8,6 +8,7 @@ import { Badge, ErrorText, Modal, cx } from '../components/ui'
 import { useStudy, studyApi } from '../study/useStudy'
 import { usePlan } from '../study/planHooks'
 import { SUBJECT_META, useSubjectPrefs, type SubjectKey, type SubjectPref } from './prefs'
+import { aiDates, gtelpDates, khDates } from './studyDays'
 
 interface SubjectToday {
   key: SubjectKey
@@ -21,13 +22,21 @@ interface SubjectToday {
 
 // 한국사·AI 오늘 학습 시간 (각 과목 데이터와 분리된 간단 조회)
 function useOtherToday() {
-  const [s, setS] = useState<{ kh: { sec: number; done: boolean; ready: boolean }; ai: { sec: number; ready: boolean } }>({ kh: { sec: 0, done: false, ready: false }, ai: { sec: 0, ready: false } })
+  const [s, setS] = useState<{ kh: { sec: number; done: boolean; studied: boolean; ready: boolean }; ai: { sec: number; studied: boolean; ready: boolean } }>({ kh: { sec: 0, done: false, studied: false, ready: false }, ai: { sec: 0, studied: false, ready: false } })
   const load = useCallback(async () => {
     const today = todayKST()
-    const [k, a] = await Promise.all([supabase.from('kh_sessions').select('seconds,status').eq('study_date', today), supabase.from('ai_study_logs').select('seconds').eq('study_date', today)])
+    const [k, ka, a, aa] = await Promise.all([
+      supabase.from('kh_sessions').select('study_date,seconds,status').eq('study_date', today),
+      supabase.from('kh_attempts').select('study_date').eq('study_date', today).limit(1),
+      supabase.from('ai_study_logs').select('study_date,seconds').eq('study_date', today),
+      supabase.from('ai_attempts').select('study_date').eq('study_date', today).limit(1),
+    ])
+    const rows = <T,>(r: { error: unknown; data: unknown }) => (r.error ? [] : (r.data as T[]))
+    const ks = rows<{ study_date: string; seconds: number; status: string }>(k)
+    const al = rows<{ study_date: string; seconds: number }>(a)
     setS({
-      kh: { sec: k.error ? 0 : (k.data as { seconds: number }[]).reduce((x, r) => x + (r.seconds ?? 0), 0), done: !k.error && (k.data as { status: string }[]).some((r) => r.status === 'done'), ready: !k.error },
-      ai: { sec: a.error ? 0 : (a.data as { seconds: number }[]).reduce((x, r) => x + (r.seconds ?? 0), 0), ready: !a.error },
+      kh: { sec: ks.reduce((x, r) => x + (r.seconds ?? 0), 0), done: ks.some((r) => r.status === 'done'), studied: khDates(rows<{ study_date: string }>(ka), ks).has(today), ready: !k.error },
+      ai: { sec: al.reduce((x, r) => x + (r.seconds ?? 0), 0), studied: aiDates(al, rows<{ study_date: string }>(aa)).has(today), ready: !a.error },
     })
   }, [])
   useEffect(() => {
@@ -47,16 +56,16 @@ export function useSubjectToday(): { list: SubjectToday[]; next: (after?: Subjec
   const today = plan.today
   const tasks = plan.todayPlan ? plan.tasksOf(plan.todayPlan.id).filter((t) => t.status !== 'skipped' && !(aiManual && t.kind === 'ai')) : []
   const gDone = tasks.filter((t) => t.status === 'done' || (!['listening', 'reading', 'full_mock', 'exam', 'custom'].includes(t.kind) && plan.evalOf(t).p >= 1)).length
-  const gSec = st.sessions.filter((x) => x.study_date === today).reduce((a, x) => a + (x.active_seconds ?? 0), 0)
+  const gStudied = gDone > 0 || gtelpDates(st.sessions, st.attempts, st.mockAttempts).has(today)
   const list: SubjectToday[] = prefs.map((pref) => {
     if (pref.subject_key === 'gtelp') {
       const target = plan.todayPlan?.planned_minutes ?? pref.daily_minutes
-      return { key: 'gtelp', pref, target, done: tasks.length > 0 && gDone === tasks.length, started: gDone > 0 || gSec > 60, note: plan.todayPlan ? `${gDone}/${tasks.length} 항목${gDone > 0 || gSec >= 60 ? ' · 오늘 공부 ✓' : ''}` : st.planReady ? '오늘 계획 없음' : '계획 설정 필요', available: !!plan.todayPlan }
+      return { key: 'gtelp', pref, target, done: tasks.length > 0 && gDone === tasks.length, started: gStudied, note: plan.todayPlan ? `${gDone}/${tasks.length} 항목${gStudied ? ' · 오늘 공부 ✓' : ''}` : st.planReady ? '오늘 계획 없음' : '계획 설정 필요', available: !!plan.todayPlan }
     }
     if (pref.subject_key === 'korean_history') {
-      return { key: 'korean_history', pref, target: pref.daily_minutes, done: other.kh.done, started: other.kh.sec > 30, note: !other.kh.ready ? '설정 필요' : other.kh.done ? '오늘 공부 ✓' : other.kh.sec > 30 ? '하는 중' : '오늘 아직', available: true }
+      return { key: 'korean_history', pref, target: pref.daily_minutes, done: other.kh.done, started: other.kh.sec > 30, note: !other.kh.ready ? '설정 필요' : other.kh.done ? '오늘 공부 ✓' : other.kh.studied ? '오늘 공부 ✓ · 하는 중' : other.kh.sec > 30 ? '하는 중' : '오늘 아직', available: true }
     }
-    const studied = other.ai.sec >= 60
+    const studied = other.ai.studied
     return { key: 'ai', pref, target: pref.daily_minutes, done: studied, started: other.ai.sec > 30, note: studied ? '오늘 공부 ✓' : '오늘 아직', available: true }
   })
   return {

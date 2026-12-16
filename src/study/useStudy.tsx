@@ -1,7 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { supabase } from '../lib/supabase'
+import { fetchNewestFirst } from '../lib/fetchAll'
 import { useAuth } from '../hooks/useAuth'
-import { todayKST } from '../lib/date'
+import { addDays, todayKST } from '../lib/date'
 import { isMockState, type MockState, type StudyAttempt, type StudyProfile, type StudyProgress, type StudyRecord, type StudySessionRow } from './types'
 import type { ProgressMap } from './engine'
 import type { DailyPlan, PlanSettings, PlanTask, StudyExam } from './goals'
@@ -87,7 +88,7 @@ async function loadMockData(): Promise<{ rounds: MockRound[]; questions: MockQue
 
 /** 시험 목표·계획 (최근 60일~) — 07 SQL 실행 전이면 null */
 async function loadPlanData(): Promise<{ exams: StudyExam[]; settings: PlanSettings[]; plans: DailyPlan[]; tasks: PlanTask[] } | null> {
-  const since = new Date(Date.now() - 60 * 86400000).toISOString().slice(0, 10)
+  const since = addDays(todayKST(), -60) // 한국 날짜 기준
   const [ex, st, pl, tk] = await Promise.all([
     supabase.from('study_exams').select('*').order('exam_date', { ascending: true }),
     supabase.from('study_plan_settings').select('*'),
@@ -142,12 +143,12 @@ export function StudyProvider({ children }: { children: ReactNode }) {
         return
       }
       setReady(true)
-      const since = new Date(Date.now() - 120 * 86400000).toISOString()
+      const since = addDays(todayKST(), -120) // 한국 날짜 기준
       const [prof, prog, sess, att, cnt, rec, qs, gl, pd] = await Promise.all([
         supabase.from('study_profile').select('*').maybeSingle(),
         supabase.from('study_progress').select('*'),
         supabase.from('study_sessions').select('*').order('started_at', { ascending: false }).limit(400),
-        supabase.from('study_attempts').select('*').gte('answered_at', since).order('answered_at', { ascending: true }).limit(5000),
+        fetchNewestFirst((a, b) => supabase.from('study_attempts').select('*').gte('study_date', since).order('answered_at', { ascending: false }).range(a, b)),
         supabase.from('study_attempts').select('id', { count: 'exact', head: true }),
         supabase.from('study_records').select('*').order('recorded_on', { ascending: true }),
         supabase.from('study_questions').select('id,skill_key,level,text,choices,answer,hint,why,ko,card,created_at,batch').eq('active', true).order('created_at', { ascending: true }),

@@ -1,24 +1,17 @@
-import { addDays, diffDays, todayKST } from '../lib/date'
+import { addDays, addMonths, diffDays, todayKST } from '../lib/date'
+import { gtelpDates, streakOf } from '../subjects/studyDays'
 import { QUESTION_MAP } from './content'
 import type { StudyAttempt, StudySessionRow } from './types'
 
 const EXAM = new Set(['practice', 'mock'])
 
+/** 지텔프 공부한 날 (규칙: subjects/studyDays.ts) */
 export function activeDates(sessions: StudySessionRow[], attempts: StudyAttempt[]): Set<string> {
-  const s = new Set<string>()
-  for (const x of sessions) if (x.active_seconds >= 60 || x.answered > 0) s.add(x.study_date)
-  for (const a of attempts) s.add(a.study_date)
-  return s
+  return gtelpDates(sessions, attempts)
 }
 
 export function streakDays(dates: Set<string>, today = todayKST()): number {
-  let d = dates.has(today) ? today : addDays(today, -1)
-  let n = 0
-  while (dates.has(d)) {
-    n += 1
-    d = addDays(d, -1)
-  }
-  return n
+  return streakOf(dates, today)
 }
 
 export const totalSeconds = (sessions: StudySessionRow[]) => sessions.reduce((a, s) => a + (s.active_seconds ?? 0), 0)
@@ -45,17 +38,19 @@ export function minutesByDay(sessions: StudySessionRow[], days: number, today = 
   })
 }
 
-export function monthly(sessions: StudySessionRow[], attempts: StudyAttempt[], months: number, today = todayKST()) {
-  const [y, m] = today.split('-').map(Number)
-  return Array.from({ length: months }, (_, i) => {
-    const d = new Date(Date.UTC(y, m - 1 - (months - 1 - i), 1))
-    const key = d.toISOString().slice(0, 7)
-    const ss = sessions.filter((s) => s.study_date.startsWith(key))
+/** 월별 공부한 날·문제 수·정답률 — 공부한 날은 subjects/studyDays.ts의 같은 규칙으로 만든 날짜 집합을 받음 */
+export function monthly(studied: Set<string>, attempts: StudyAttempt[], months: number, today = todayKST()) {
+  let key = today.slice(0, 7)
+  const keys: string[] = []
+  for (let i = 0; i < months; i++) {
+    keys.unshift(key)
+    key = addMonths(`${key}-01`, -1).slice(0, 7)
+  }
+  return keys.map((key) => {
     const at = attempts.filter((a) => a.study_date.startsWith(key) && a.mode !== 'card')
     return {
       month: key,
-      min: Math.round(ss.reduce((a, s) => a + s.active_seconds, 0) / 60),
-      days: new Set(ss.filter((s) => s.active_seconds >= 60 || s.answered > 0).map((s) => s.study_date)).size,
+      days: [...studied].filter((d) => d.startsWith(key) && d <= today).length,
       questions: at.length,
       rate: at.length ? Math.round((at.filter((x) => x.correct).length / at.length) * 100) : null,
     }

@@ -16,6 +16,7 @@ import { mockApi } from './mockApi'
 import { useSubjectPrefs } from '../subjects/prefs'
 import { NextSubject } from '../subjects/SubjectHub'
 import { StudiedToday } from '../subjects/StudyCheck'
+import { gtelpDates } from '../subjects/studyDays'
 
 const EXTERNAL: TaskKind[] = ['listening', 'reading', 'full_mock', 'exam', 'custom']
 const ICON: Partial<Record<TaskKind, typeof Play>> = { review: Repeat, wrong: XCircle, learn: BookOpen, focus: Target, mixed_review: Repeat, grammar_set: ClipboardCheck, mock: ClipboardCheck, full_mock: ClipboardCheck, listening: Headphones, reading: BookOpen, ai: BrainCircuit, exam: Trophy, formula: Repeat }
@@ -180,7 +181,6 @@ export default function TodayFlow() {
 
   const active = tasks.filter((t) => t.status !== 'skipped' && !(aiManual && t.kind === 'ai'))
   const doneN = active.filter(doneOf).length
-  const studySec = st.sessions.filter((s) => s.study_date === today).reduce((a, s) => a + (s.active_seconds ?? 0), 0) + tasks.filter((t) => EXTERNAL.includes(t.kind) && t.status === 'done').reduce((a, t) => a + (t.result?.seconds ?? 0), 0)
 
   return (
     <div className="mx-auto max-w-2xl space-y-4">
@@ -195,7 +195,7 @@ export default function TodayFlow() {
           </span>
         </div>
         <div className="mt-1 text-xs">
-          <StudiedToday done={doneN > 0 || studySec >= 60} />
+          <StudiedToday done={doneN > 0 || gtelpDates(st.sessions, st.attempts, st.mockAttempts).has(today)} />
         </div>
         <ol className="mt-3 space-y-1">
           {tasks.map((t, i) => {
@@ -253,7 +253,7 @@ export default function TodayFlow() {
           error={err ?? mockErr}
         />
       ) : (
-        <DaySummary plan={plan} deferred={deferred} onUndefer={undefer} studySec={studySec} />
+        <DaySummary plan={plan} deferred={deferred} onUndefer={undefer} />
       )}
       <ResultForm task={result} onClose={() => setResult(null)} grammarPrefill={result?.kind === 'full_mock' && todayMock ? { correct: todayMock.correct, total: todayMock.total } : null} />
     </div>
@@ -399,7 +399,7 @@ function CurrentTask(props: {
   )
 }
 
-function DaySummary({ plan, deferred, onUndefer, studySec }: { plan: ReturnType<typeof usePlan>; deferred: string[]; onUndefer: (id: string) => void; studySec: number }) {
+function DaySummary({ plan, deferred, onUndefer }: { plan: ReturnType<typeof usePlan>; deferred: string[]; onUndefer: (id: string) => void }) {
   const st = useStudy()
   const { aiManual } = useSubjectPrefs()
   const { today, todayPlan, exam } = plan
@@ -428,7 +428,7 @@ function DaySummary({ plan, deferred, onUndefer, studySec }: { plan: ReturnType<
           <NextSubject after="gtelp" />
         </div>
         <div className="mt-4 grid grid-cols-3 gap-3">
-          <SumStat label="오늘 공부" value={done.length > 0 || studySec >= 60 ? '✓ 완료' : '-'} sub={fmtMD(today)} />
+          <SumStat label="오늘 공부" value={done.length > 0 || gtelpDates(st.sessions, st.attempts, st.mockAttempts).has(today) ? '✓ 완료' : '-'} sub={`${fmtMD(today)} (${weekdayKo(today)})`} />
           <SumStat label="정답률" value={at.length ? `${Math.round((correct / at.length) * 100)}%` : '-'} sub={`${correct}/${at.length}문제`} />
           <SumStat label="계획 달성률" value={active.length ? `${Math.round((done.length / active.length) * 100)}%` : '-'} sub={`${done.length}/${active.length} 항목`} />
         </div>

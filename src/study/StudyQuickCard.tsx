@@ -4,7 +4,7 @@ import { useStudy } from './useStudy'
 import { useStartStudy } from './useStartStudy'
 import { buildPlan, describePlan } from './engine'
 import { todayKST } from '../lib/date'
-import { activeDates } from './stats'
+import { gtelpDates } from '../subjects/studyDays'
 import { StudiedToday } from '../subjects/StudyCheck'
 import type { SessionState } from './types'
 
@@ -15,7 +15,7 @@ export default function StudyQuickCard() {
   if (!st.ready || st.loading) return null
   const today = todayKST()
   const plan = describePlan(buildPlan('daily', st.profile.daily_goal_minutes, st.progress, today))
-  const studied = activeDates(st.sessions, st.attempts).has(today)
+  const studied = gtelpDates(st.sessions, st.attempts, st.mockAttempts).has(today)
   const as = active?.state as SessionState | undefined
   return (
     <section className="card flex flex-col gap-3 p-4 sm:flex-row sm:items-center">

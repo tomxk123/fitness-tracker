@@ -10,7 +10,7 @@ import { fmtFull, fmtMD, todayKST } from '../lib/date'
 import { weekStats } from '../lib/domain'
 import { CARD_MAP, CONCEPT_MAP, CURRICULUM, SUBJECTS } from './content'
 import { MODE_INFO, analyze, buildPlan, describePlan, skillKey, skillScore } from './engine'
-import { accuracyByDate, activeDates, dday, monthly, secondsOn, streakDays, wrongNotes } from './stats'
+import { accuracyByDate, dday, monthly, secondsOn, wrongNotes } from './stats'
 import type { SessionState, StudyMode } from './types'
 import SETUP_SQL from '../../supabase/study_setup_all.sql?raw'
 import { buildGptPrompt } from './gptPrompt'
@@ -24,7 +24,8 @@ import { CalendarRange } from 'lucide-react'
 import { ClipboardCheck } from 'lucide-react'
 import { FRESH_GPT } from './content'
 import { SubjectHub } from '../subjects/SubjectHub'
-import { StudiedToday, StudyCheckCard } from '../subjects/StudyCheck'
+import { StudiedToday, StudyCheckCard, useStudyDays } from '../subjects/StudyCheck'
+import { gtelpDates, streakOf } from '../subjects/studyDays'
 
 export default function StudyHome() {
   const st = useStudy()
@@ -40,14 +41,17 @@ function Home() {
   const { start, busy, err, active, resume } = useStartStudy()
   const a = useMemo(() => analyze(st.progress, today), [st.progress, today])
   const dailyPlan = useMemo(() => buildPlan('daily', st.profile.daily_goal_minutes, st.progress, today), [st.progress, st.profile.daily_goal_minutes, today])
-  const dates = useMemo(() => activeDates(st.sessions, st.attempts), [st.sessions, st.attempts])
-  const streak = streakDays(dates, today)
+  // 지텔프만 (오늘의 공부 카드) · 전 과목 (연속 일수·이번 달) — 규칙은 subjects/studyDays.ts
+  const dates = useMemo(() => gtelpDates(st.sessions, st.attempts, st.mockAttempts), [st.sessions, st.attempts, st.mockAttempts])
+  const allDays = useStudyDays()
+  const allDates = useMemo(() => new Set([...dates, ...allDays.days.keys()]), [dates, allDays.days])
+  const streak = streakOf(allDates, today)
   const todaySec = secondsOn(st.sessions, today)
   const goalSec = st.profile.daily_goal_minutes * 60
   const notes = useMemo(() => wrongNotes(st.attempts), [st.attempts])
   const openNotes = notes.filter((n) => !n.resolved)
   const acc = accuracyByDate(st.attempts, 14, today)
-  const months = monthly(st.sessions, st.attempts, 6, today)
+  const months = monthly(dates, st.attempts, 6, today)
   const baseline = st.records.filter((r) => r.attempts != null).reduce((s, r) => s + (r.category === 'practice_total' || r.category === 'basic_skill' ? r.attempts ?? 0 : 0), 0)
   const examD = dday(st.profile.exam_date, today)
   const gtelpD = dday(st.profile.gtelp_exam_date, today)
@@ -139,8 +143,8 @@ function Home() {
 
       {/* 핵심 지표 */}
       <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
-        <Card><Stat label="연속 공부 일수" value={streak} unit="일" hint={<span className="inline-flex items-center gap-1"><Flame size={12} />{dates.has(today) ? '오늘 완료' : '오늘 아직'}</span>} /></Card>
-        <Card><Stat label="이번 달 공부한 날" value={[...dates].filter((d) => d.slice(0, 7) === today.slice(0, 7)).length} unit="일" hint={`${Number(today.slice(5, 7))}월 1일부터`} /></Card>
+        <Card><Stat label="연속 공부 일수" value={streak} unit="일" hint={<span className="inline-flex items-center gap-1"><Flame size={12} />전 과목 · {allDates.has(today) ? '오늘 완료' : '오늘 아직'}</span>} /></Card>
+        <Card><Stat label="이번 달 공부한 날" value={[...allDates].filter((d) => d.slice(0, 7) === today.slice(0, 7) && d <= today).length} unit="일" hint={`전 과목 · ${Number(today.slice(5, 7))}월 1일부터`} /></Card>
         <Card><Stat label="누적 문제 풀이" value={st.totalAttempts + baseline} unit="문제" hint={`사이트 ${st.totalAttempts} + 초기 기록 ${baseline}`} /></Card>
         <Card>
           <Stat
@@ -304,7 +308,7 @@ function TodayHero() {
   const st = useStudy()
   const { plan, active, done, started, next } = useTodayStatus()
   const { exam, todayPlan, today } = plan
-  const sec = st.sessions.filter((x) => x.study_date === today).reduce((a, x) => a + (x.active_seconds ?? 0), 0)
+  const studied = gtelpDates(st.sessions, st.attempts, st.mockAttempts).has(today)
   const all = active.length > 0 && done.length === active.length
   const label = !todayPlan ? '오늘 계획 만드는 중…' : all ? '오늘 학습 완료 · 결과 보기' : started ? '오늘의 학습 이어서 하기' : '오늘의 학습 시작'
   return (
@@ -330,7 +334,7 @@ function TodayHero() {
       <div className="space-y-1.5 p-4">
         <div className="flex justify-between text-xs text-zinc-500">
           <span>
-            완료 {done.length}/{active.length} · <StudiedToday done={done.length > 0 || sec >= 60} />
+            완료 {done.length}/{active.length} · <StudiedToday done={done.length > 0 || studied} />
           </span>
           <Link to="/study/plan" className="underline">
             캘린더 · 계획
@@ -360,7 +364,7 @@ function PlanEntry() {
   const p = plan.todayPlan
   const tasks = p ? plan.tasksOf(p.id).filter((t) => t.kind !== 'ai' && t.kind !== 'exam') : []
   const done = tasks.filter((t) => plan.evalOf(t).p >= 1).length
-  const sec = st.sessions.filter((x) => x.study_date === plan.today).reduce((a, x) => a + (x.active_seconds ?? 0), 0)
+  const studied = gtelpDates(st.sessions, st.attempts, st.mockAttempts).has(plan.today)
   const next = tasks.find((t) => plan.evalOf(t).p < 1)
   return (
     <Link to="/study/plan" className="card block p-4 hover:border-zinc-400 dark:hover:border-zinc-600">
@@ -369,7 +373,7 @@ function PlanEntry() {
         <div className="min-w-0 flex-1">
           <div className="font-semibold">{g ? `${g.exam_name} · D-${diffDays(g.exam_date, plan.today)}` : '시험 목표 · 학습 캘린더'}</div>
           <div className="truncate text-xs text-zinc-500">
-            {g && p ? `${PHASE_LABEL[p.phase] ?? p.phase} · 항목 ${done}/${tasks.length}${done > 0 || sec >= 60 ? ' · 오늘 공부 ✓' : ''}${next ? ` · 다음: ${next.title}` : ''}` : g ? '오늘 계획을 만드는 중…' : '시험 목표를 추가하면 날짜별 계획이 만들어져요'}
+            {g && p ? `${PHASE_LABEL[p.phase] ?? p.phase} · 항목 ${done}/${tasks.length}${done > 0 || studied ? ' · 오늘 공부 ✓' : ''}${next ? ` · 다음: ${next.title}` : ''}` : g ? '오늘 계획을 만드는 중…' : '시험 목표를 추가하면 날짜별 계획이 만들어져요'}
           </div>
         </div>
         <span className="btn-primary pointer-events-none shrink-0">계획 보기</span>
