@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { AlertTriangle, ArrowLeft, BookOpen, BrainCircuit, CalendarDays, CheckCircle2, Circle, ClipboardCheck, Clock, Headphones, Loader2, Pause, Play, Repeat, SkipForward, Target, Trophy, XCircle } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, BookOpen, BrainCircuit, CalendarDays, CheckCircle2, Circle, ClipboardCheck, Headphones, Loader2, Pause, Play, Repeat, SkipForward, Target, Trophy, XCircle } from 'lucide-react'
 import { Card, ErrorText, PageTitle, Progress, cx } from '../components/ui'
 import { addDays, diffDays, fmtMD, todayKST, weekdayKo } from '../lib/date'
 import { useStudy, studyApi } from './useStudy'
@@ -12,10 +12,10 @@ import { newMockState } from './mock'
 import { CONCEPT_MAP } from './content'
 import { KIND_LABEL, PHASE_LABEL, type PlanTask, type TaskKind } from './goals'
 import { isMockState, type MockState, type SessionState } from './types'
-import { fmtHM } from './stats'
 import { mockApi } from './mockApi'
 import { useSubjectPrefs } from '../subjects/prefs'
 import { NextSubject } from '../subjects/SubjectHub'
+import { StudiedToday } from '../subjects/StudyCheck'
 
 const EXTERNAL: TaskKind[] = ['listening', 'reading', 'full_mock', 'exam', 'custom']
 const ICON: Partial<Record<TaskKind, typeof Play>> = { review: Repeat, wrong: XCircle, learn: BookOpen, focus: Target, mixed_review: Repeat, grammar_set: ClipboardCheck, mock: ClipboardCheck, full_mock: ClipboardCheck, listening: Headphones, reading: BookOpen, ai: BrainCircuit, exam: Trophy, formula: Repeat }
@@ -194,12 +194,8 @@ export default function TodayFlow() {
             {doneN}/{active.length}
           </span>
         </div>
-        <div className="mt-1 flex flex-wrap gap-x-3 text-xs text-zinc-500">
-          <span>
-            <Clock size={11} className="mr-0.5 inline" />
-            시험 공부 {Math.round(studySec / 60)}/{todayPlan.planned_minutes}분
-          </span>
-          {todayPlan.ai_minutes > 0 && <span>AI {Math.round((plan.aiByDate.get(today) ?? 0) / 60)}/{todayPlan.ai_minutes}분</span>}
+        <div className="mt-1 text-xs">
+          <StudiedToday done={doneN > 0 || studySec >= 60} />
         </div>
         <ol className="mt-3 space-y-1">
           {tasks.map((t, i) => {
@@ -431,11 +427,10 @@ function DaySummary({ plan, deferred, onUndefer, studySec }: { plan: ReturnType<
         <div className="mt-3">
           <NextSubject after="gtelp" />
         </div>
-        <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <SumStat label="공부 시간" value={fmtHM(studySec)} sub={`계획 ${todayPlan?.planned_minutes ?? 0}분`} />
+        <div className="mt-4 grid grid-cols-3 gap-3">
+          <SumStat label="오늘 공부" value={done.length > 0 || studySec >= 60 ? '✓ 완료' : '-'} sub={fmtMD(today)} />
           <SumStat label="정답률" value={at.length ? `${Math.round((correct / at.length) * 100)}%` : '-'} sub={`${correct}/${at.length}문제`} />
           <SumStat label="계획 달성률" value={active.length ? `${Math.round((done.length / active.length) * 100)}%` : '-'} sub={`${done.length}/${active.length} 항목`} />
-          <SumStat label="AI 공부" value={`${Math.round((plan.aiByDate.get(today) ?? 0) / 60)}분`} sub={todayPlan?.ai_minutes ? `계획 ${todayPlan.ai_minutes}분` : ''} />
         </div>
       </div>
 

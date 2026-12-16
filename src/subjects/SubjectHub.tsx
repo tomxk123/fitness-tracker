@@ -13,7 +13,6 @@ interface SubjectToday {
   key: SubjectKey
   pref: SubjectPref
   target: number // 오늘 목표(분)
-  doneMin: number
   done: boolean
   started: boolean
   note: string
@@ -52,14 +51,13 @@ export function useSubjectToday(): { list: SubjectToday[]; next: (after?: Subjec
   const list: SubjectToday[] = prefs.map((pref) => {
     if (pref.subject_key === 'gtelp') {
       const target = plan.todayPlan?.planned_minutes ?? pref.daily_minutes
-      return { key: 'gtelp', pref, target, doneMin: Math.round(gSec / 60), done: tasks.length > 0 && gDone === tasks.length, started: gDone > 0 || gSec > 60, note: plan.todayPlan ? `${gDone}/${tasks.length} 항목` : st.planReady ? '오늘 계획 없음' : '계획 설정 필요', available: !!plan.todayPlan }
+      return { key: 'gtelp', pref, target, done: tasks.length > 0 && gDone === tasks.length, started: gDone > 0 || gSec > 60, note: plan.todayPlan ? `${gDone}/${tasks.length} 항목${gDone > 0 || gSec >= 60 ? ' · 오늘 공부 ✓' : ''}` : st.planReady ? '오늘 계획 없음' : '계획 설정 필요', available: !!plan.todayPlan }
     }
     if (pref.subject_key === 'korean_history') {
-      const m = Math.round(other.kh.sec / 60)
-      return { key: 'korean_history', pref, target: pref.daily_minutes, doneMin: m, done: other.kh.done, started: other.kh.sec > 30, note: other.kh.ready ? `${m}/${pref.daily_minutes}분` : '설정 필요', available: true }
+      return { key: 'korean_history', pref, target: pref.daily_minutes, done: other.kh.done, started: other.kh.sec > 30, note: !other.kh.ready ? '설정 필요' : other.kh.done ? '오늘 공부 ✓' : other.kh.sec > 30 ? '하는 중' : '오늘 아직', available: true }
     }
-    const m = Math.round(other.ai.sec / 60)
-    return { key: 'ai', pref, target: pref.daily_minutes, doneMin: m, done: m >= pref.daily_minutes, started: other.ai.sec > 30, note: `${m}/${pref.daily_minutes}분`, available: true }
+    const studied = other.ai.sec >= 60
+    return { key: 'ai', pref, target: pref.daily_minutes, done: studied, started: other.ai.sec > 30, note: studied ? '오늘 공부 ✓' : '오늘 아직', available: true }
   })
   return {
     list,

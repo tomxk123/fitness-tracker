@@ -8,7 +8,6 @@ import { MODE_INFO, advance, analyze, applyAnswer, blankProgress, cardKey, getP,
 import { studyApi, useStudy } from './useStudy'
 import { useStartStudy } from './useStartStudy'
 import { isMockState, type SessionState, type Step, type StudyProgress, type StudySessionRow } from './types'
-import { fmtHM } from './stats'
 
 const IDLE_MS = 90_000
 const MODE_BADGE: Record<string, string> = { learn: '개념 학습', review: '간격 복습', weak: '약점 보강', practice: '실전 혼합', mock: '모의고사', card: '암기 카드' }
@@ -35,7 +34,6 @@ function Runner({ row }: { row: StudySessionRow }) {
   const [hintShown, setHintShown] = useState(false)
   const [effect, setEffect] = useState<AnswerEffect | null>(null)
   const active = useRef(row.active_seconds)
-  const [seconds, setSeconds] = useState(row.active_seconds)
   const lastInput = useRef(Date.now())
   const qStart = useRef(Date.now())
   const answered = useRef(row.answered)
@@ -79,7 +77,6 @@ function Runner({ row }: { row: StudySessionRow }) {
     const t = setInterval(() => {
       if (document.visibilityState === 'visible' && Date.now() - lastInput.current < IDLE_MS && !state.finished) {
         active.current += 1
-        setSeconds(active.current)
       }
     }, 1000)
     const save = setInterval(() => {
@@ -178,7 +175,6 @@ function Runner({ row }: { row: StudySessionRow }) {
   }
 
   const pct = state.totalSteps ? Math.min(1, state.doneSteps / state.totalSteps) : 0
-  const mm = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
 
   return (
     <div className="mx-auto max-w-2xl">
@@ -188,7 +184,7 @@ function Runner({ row }: { row: StudySessionRow }) {
             <X size={18} />
           </button>
           <Progress value={state.finished ? 1 : pct} className="flex-1" />
-          <span className="w-12 text-right text-xs tabular-nums text-zinc-500">{mm}</span>
+          <span className="w-12 text-right text-xs tabular-nums text-zinc-500">{Math.round((state.finished ? 1 : pct) * 100)}%</span>
         </div>
         <div className="mt-1 flex justify-between text-[11px] text-zinc-500">
           <span className="truncate">{state.title ?? MODE_INFO[row.mode].label} · {state.doneSteps}/{state.totalSteps}</span>
@@ -197,7 +193,7 @@ function Runner({ row }: { row: StudySessionRow }) {
       </div>
 
       {state.finished || !step ? (
-        state.planTaskId ? <FlowNext state={state} seconds={seconds} /> : <Summary state={state} seconds={seconds} />
+        state.planTaskId ? <FlowNext state={state} /> : <Summary state={state} />
       ) : step.t === 'concept' ? (
         <ConceptView skill={step.skill} onNext={next} />
       ) : step.t === 'recap' ? (
@@ -428,7 +424,7 @@ function CardView({ step, state, onAnswer, onNext }: { step: Extract<Step, { t: 
 }
 
 /** 오늘의 학습: 항목 결과를 보여 주고 다음 항목으로 자동 이동 */
-function FlowNext({ state, seconds }: { state: SessionState; seconds: number }) {
+function FlowNext({ state }: { state: SessionState }) {
   const nav = useNavigate()
   const st = useStudy()
   const [left, setLeft] = useState(5)
@@ -463,8 +459,8 @@ function FlowNext({ state, seconds }: { state: SessionState; seconds: number }) 
           <div className="text-2xl font-semibold">{graded.length ? Math.round((correct / graded.length) * 100) : 0}%</div>
         </div>
         <div className="card p-3">
-          <div className="text-xs text-zinc-500">공부 시간</div>
-          <div className="text-2xl font-semibold">{fmtHM(seconds)}</div>
+          <div className="text-xs text-zinc-500">오늘 공부</div>
+          <div className="text-2xl font-semibold text-emerald-600">✓</div>
         </div>
       </div>
       {wrongSkills.length > 0 && <p className="text-sm text-zinc-600 dark:text-zinc-400">틀린 유형: {wrongSkills.map((k) => CONCEPT_MAP.get(k)!.title).join(', ')} — 남은 일정에 더 배정돼요.</p>}
@@ -480,7 +476,7 @@ function FlowNext({ state, seconds }: { state: SessionState; seconds: number }) 
   )
 }
 
-function Summary({ state, seconds }: { state: SessionState; seconds: number }) {
+function Summary({ state }: { state: SessionState }) {
   const st = useStudy()
   const { start, startSkill, busy } = useStartStudy()
   const graded = state.log
@@ -500,8 +496,8 @@ function Summary({ state, seconds }: { state: SessionState; seconds: number }) {
           <div className="text-2xl font-semibold">{graded.length ? Math.round((correct / graded.length) * 100) : 0}%</div>
         </div>
         <div className="card p-3">
-          <div className="text-xs text-zinc-500">공부 시간</div>
-          <div className="text-2xl font-semibold">{fmtHM(seconds)}</div>
+          <div className="text-xs text-zinc-500">오늘 공부</div>
+          <div className="text-2xl font-semibold text-emerald-600">✓</div>
         </div>
       </div>
       {skills.length > 0 && (

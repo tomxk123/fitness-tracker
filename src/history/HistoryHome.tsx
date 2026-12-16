@@ -71,7 +71,6 @@ export default function HistoryHome() {
   const todays = todaySessions(h.sessions, today)
   const open = todays.find((s) => s.status === 'in_progress')
   const doneToday = todays.filter((s) => s.status === 'done')
-  const doneSec = todays.reduce((a, s) => a + s.seconds, 0)
   const todayAtt = h.attempts.filter((a) => a.study_date === today)
   const weak = cat.concepts.filter((c) => h.progress.get(c.concept_key)?.weak).slice(0, 6)
 
@@ -119,7 +118,7 @@ export default function HistoryHome() {
                 </div>
               </div>
               {doneToday.length > 0 && !open ? (
-                <div className="mt-2 text-[15px] font-semibold">오늘 {Math.round(doneSec / 60)}분 학습 완료 · {todayAtt.length}문제 중 {todayAtt.filter((a) => a.correct).length}개 정답</div>
+                <div className="mt-2 text-[15px] font-semibold">✓ 오늘 공부 완료 · {todayAtt.length}문제 중 {todayAtt.filter((a) => a.correct).length}개 정답</div>
               ) : plan.length === 0 ? (
                 <div className="mt-2 text-[15px] font-semibold">오늘 복습할 개념이 없고 새 단원 자료도 없어요 — 아래 요청문으로 다음 단원을 추가하세요</div>
               ) : (

@@ -112,8 +112,7 @@ function Dashboard({ plan, onEdit }: { plan: Plan; onEdit: () => void }) {
   const weekTasks = plan.tasks.filter((t) => t.plan_date >= ws && t.plan_date <= today && t.kind !== 'ai' && t.status !== 'skipped')
   const weekDone = weekTasks.filter((t) => plan.evalOf(t).p >= 1).length
   const weekPlans = plan.plans.filter((p) => p.plan_date >= ws && p.plan_date <= today)
-  const weekPlanned = weekPlans.reduce((a, p) => a + p.planned_minutes, 0)
-  const weekActual = weekPlans.reduce((a, p) => a + daySeconds(plan.dayData, p.plan_date), 0)
+  const weekStudyDays = weekPlans.filter((p) => p.plan_date <= plan.today && (daySeconds(plan.dayData, p.plan_date) >= 60 || dayAttempts(plan.dayData, p.plan_date).length > 0)).length
   const todayTasks = plan.todayPlan ? plan.tasksOf(plan.todayPlan.id) : []
   const rec = todayTasks.find((t) => t.kind !== 'ai' && plan.evalOf(t).p < 1)
   const area = (s: Section) => ready[s]
@@ -148,7 +147,7 @@ function Dashboard({ plan, onEdit }: { plan: Plan; onEdit: () => void }) {
           tone={full && target != null ? (full.total >= target ? 'good' : 'bad') : undefined}
         />
         <Metric label="시험일까지 남은 학습량" value={fmtHM(remainMin * 60)} sub={`문법 ${byArea('grammar')} · 청취 ${byArea('listening')} · 독해 ${byArea('reading')} · 전 영역 ${byArea('all')}개 항목`} />
-        <Metric label="이번 주 계획 달성률" value={weekTasks.length ? `${Math.round((weekDone / weekTasks.length) * 100)}%` : '-'} sub={`항목 ${weekDone}/${weekTasks.length} · 시간 ${Math.round(weekActual / 60)}/${weekPlanned}분`} />
+        <Metric label="이번 주 계획 달성률" value={weekTasks.length ? `${Math.round((weekDone / weekTasks.length) * 100)}%` : '-'} sub={`항목 ${weekDone}/${weekTasks.length} · 공부한 날 ${weekStudyDays}일`} />
       </div>
 
       <div className="grid gap-3 border-b border-zinc-100 p-4 text-sm dark:border-zinc-800 sm:grid-cols-3">
@@ -382,12 +381,12 @@ function DayDetail({ plan, date }: { plan: Plan; date: string }) {
           )}
           <div className="mt-3 grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
             <Info label="예상 공부 시간" value={`${p.planned_minutes}분`} />
-            <Info label="실제 공부 시간" value={date > plan.today ? '-' : `${Math.round(sec / 60)}분`} />
+            <Info label="공부 여부" value={date > plan.today ? '-' : sec >= 60 || at.length > 0 || done > 0 ? '✓ 공부했어요' : '안 했어요'} />
             <Info label="완료" value={`${done}/${study.length} 항목`} />
             <Info label="정답률" value={at.length ? `${Math.round((at.filter((a) => a.correct).length / at.length) * 100)}% (${at.length}문제)` : '-'} />
             <Info label="문법 유형" value={grammarSkills.length ? grammarSkills.map((s) => CONCEPT_MAP.get(s)?.title ?? s).join(', ') : '혼합·실전'} wide />
             <Info label="예정 문제 수" value={grammarCount ? `문법 ${grammarCount}문제` : '-'} />
-            <Info label="AI 공부" value={p.ai_minutes ? `${p.ai_minutes}분 계획${date <= plan.today ? ` · 실제 ${Math.round(ai / 60)}분` : ''}` : '없음'} />
+            <Info label="AI 공부" value={p.ai_minutes ? `${p.ai_minutes}분 계획${date <= plan.today && ai >= 60 ? ' · ✓ 했어요' : ''}` : '없음'} />
             <Info label="청취·독해 계획" value={lr.length ? lr.map((t) => `${AREA_LABEL[t.area]} ${t.planned_count ?? ''}문항${t.target_correct ? `(목표 ${t.target_correct})` : ''}`).join(', ') : '없음'} wide />
           </div>
           <ul className="mt-3 space-y-2">

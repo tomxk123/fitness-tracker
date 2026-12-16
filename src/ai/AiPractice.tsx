@@ -5,7 +5,7 @@ import { Badge, Progress } from '../components/ui'
 import { fmtMD, todayKST } from '../lib/date'
 import { useAi, aiApi } from './useAi'
 import { alternativeFor, ck, dueReviews, MAX_Q_LEVEL, pickQuestion, reviewAfter, seenCounts } from './engine'
-import { QuestionView, SaveStatus, fmtMin, useRecorder, useStudyClock } from './parts'
+import { QuestionView, SaveStatus, useRecorder, useStudyClock } from './parts'
 import type { AiQuestion, AiReview, AttemptMode } from './types'
 
 type Mode = 'review' | 'weak' | 'concept' | 'mixed'
@@ -32,7 +32,7 @@ function Runner({ mode, concept }: { mode: Mode; concept: string | null }) {
   const ai = useAi()
   const record = useRecorder()
   const today = todayKST()
-  const sec = useStudyClock(mode === 'review' ? 'review' : 'practice', concept)
+  useStudyClock(mode === 'review' ? 'review' : 'practice', concept)
   const seen = useMemo(() => seenCounts(ai.attempts), []) // eslint-disable-line react-hooks/exhaustive-deps
 
   // 시작할 때 대상 개념을 고정
@@ -163,7 +163,6 @@ function Runner({ mode, concept }: { mode: Mode; concept: string | null }) {
           <div className="mt-1 text-3xl font-bold tabular-nums">
             {correct}/{total}
           </div>
-          <div className="mt-1 text-sm text-zinc-500">학습 시간 {fmtMin(sec)}</div>
         </section>
         <section className="card divide-y divide-zinc-100 dark:divide-zinc-800">
           {plan.concepts.map((c) => {
@@ -225,7 +224,7 @@ function Runner({ mode, concept }: { mode: Mode; concept: string | null }) {
         <div className="min-w-0 flex-1">
           <div className="text-sm font-semibold">{TITLE[mode]}</div>
           <div className="text-[11px] text-zinc-500">
-            개념 {ci + 1}/{plan.concepts.length} · {ai.catalog.concepts.get(c)?.title} · {fmtMin(sec)}
+            개념 {ci + 1}/{plan.concepts.length} · {ai.catalog.concepts.get(c)?.title}
           </div>
         </div>
         <span className="flex items-center gap-1 text-xs text-zinc-500">

@@ -6,7 +6,7 @@ import { fmtMD, toKstDate } from '../lib/date'
 import { useAi, aiApi } from './useAi'
 import { PROJECTS, STEPS, type ProjectInfo } from './curriculum'
 import { currentStep, projectRate } from './stats'
-import { SaveStatus, fmtMin, useStudyClock } from './parts'
+import { SaveStatus, useStudyClock } from './parts'
 import type { AiProjectRow } from './types'
 
 export default function AiProjects() {
@@ -117,8 +117,8 @@ function ProjectCard({ p, row, cur }: { p: ProjectInfo; row: AiProjectRow | unde
 }
 
 function ProjectClock({ k }: { k: string }) {
-  const sec = useStudyClock('project', k)
-  return <p className="text-[11px] text-zinc-500">이 화면에서 기록 중인 프로젝트 시간 {fmtMin(sec)}</p>
+  useStudyClock('project', k) // 공부한 날 기록용 (화면에는 표시하지 않음)
+  return null
 }
 
 function ProjectFields({ row, onSave }: { row: AiProjectRow | undefined; onSave: (p: Partial<AiProjectRow>) => void }) {

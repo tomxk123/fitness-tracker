@@ -5,7 +5,7 @@ import { Badge, Progress, cx } from '../components/ui'
 import { addDays, fmtMD, todayKST } from '../lib/date'
 import { useAi, aiApi } from './useAi'
 import { alternativeFor, ck, emptyProgress, lk, reviewForLesson, seenCounts } from './engine'
-import { CodeBlock, OutputBox, Prose, QuestionView, SaveStatus, TryRun, fmtMin, useRecorder, useStudyClock } from './parts'
+import { CodeBlock, OutputBox, Prose, QuestionView, SaveStatus, TryRun, useRecorder, useStudyClock } from './parts'
 import type { AiQuestion, AttemptMode } from './types'
 
 const SECTIONS = ['개념 설명', '실생활 비유', '코드 예제', '한 줄씩 설명', '확인 문제', '코드 실습', '핵심 요약', '다음날 복습']
@@ -33,7 +33,7 @@ function Runner({ lessonKey }: { lessonKey: string }) {
   const [stage, setStage] = useState(() => (completed ? 0 : Math.min(lp?.lesson_stage ?? 0, 7)))
   const [maxSeen, setMaxSeen] = useState(() => (completed ? 7 : Math.min(lp?.lesson_stage ?? 0, 7)))
   const [finished, setFinished] = useState(false)
-  const sec = useStudyClock('lesson', lessonKey)
+  useStudyClock('lesson', lessonKey)
   const qs = ai.catalog.byLesson.get(lessonKey) ?? []
   const checks = qs.filter((q) => q.purpose === 'check' && q.kind !== 'code').sort((a, b) => a.level - b.level)
   const codes = qs.filter((q) => q.kind === 'code')
@@ -77,7 +77,7 @@ function Runner({ lessonKey }: { lessonKey: string }) {
         <section className="card p-6 text-center">
           <PartyPopper className="mx-auto text-amber-500" size={36} />
           <h1 className="mt-2 text-xl font-bold">{lesson.title} 완료!</h1>
-          <p className="mt-1 text-sm text-zinc-500">이번 학습 {fmtMin(sec)} · 복습 {rv?.status === 'pending' ? `${fmtMD(rv.due_on)}에 예정` : '예정 없음'}</p>
+          <p className="mt-1 text-sm text-zinc-500">복습 {rv?.status === 'pending' ? `${fmtMD(rv.due_on)}에 예정` : '예정 없음'}</p>
           <SaveStatus />
         </section>
         <div className="grid gap-2 sm:grid-cols-2">
@@ -108,7 +108,7 @@ function Runner({ lessonKey }: { lessonKey: string }) {
           <div className="min-w-0 flex-1">
             <div className="truncate text-sm font-semibold">{lesson.title}</div>
             <div className="text-[11px] text-zinc-500">
-              STEP {lesson.step} · {sameStep.findIndex((l) => l.lesson_key === lessonKey) + 1}/{sameStep.length}단원 · {stage + 1}/8 {SECTIONS[stage]} · {fmtMin(sec)}
+              STEP {lesson.step} · {sameStep.findIndex((l) => l.lesson_key === lessonKey) + 1}/{sameStep.length}단원 · {stage + 1}/8 {SECTIONS[stage]}
             </div>
           </div>
           {completed && <Badge tone="good">완료한 단원</Badge>}

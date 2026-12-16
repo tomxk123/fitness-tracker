@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { AlertTriangle, ArrowRight, BrainCircuit, CalendarClock, CheckCircle2, ChevronLeft, ChevronRight, Clock, Copy, Flame, Hammer, Lock, Play, Repeat, Target } from 'lucide-react'
+import { AlertTriangle, ArrowRight, BrainCircuit, CalendarClock, CheckCircle2, ChevronLeft, ChevronRight, Check, Copy, Flame, Hammer, Lock, Play, Repeat, Target } from 'lucide-react'
 import { Badge, Card, Empty, PageTitle, Progress, Stat, cx } from '../components/ui'
 import { addMonths, fmtMD, monthGrid, monthStart, todayKST } from '../lib/date'
 import SETUP_SQL from '../../supabase/ai_setup_all.sql?raw'
@@ -9,7 +9,7 @@ import { LEVELS, PROJECTS } from './curriculum'
 import { dueReviews } from './engine'
 import { currentStep, levelAccuracy, nextLesson, projectRate, secondsByDate, stepProgress, streakDays } from './stats'
 import { buildLessonPrompt, buildWeakPrompt, READ_PROMPT } from './gptPrompt'
-import { fmtMin, SaveStatus } from './parts'
+import { SaveStatus } from './parts'
 
 export function CopyButton({ text, label, className }: { text: string; label: string; className?: string }) {
   const [state, setState] = useState<'idle' | 'ok' | 'fail'>('idle')
@@ -43,7 +43,7 @@ export default function AiHome() {
   const due = dueReviews(ai.reviews, today)
   const upcoming = ai.reviews.filter((r) => r.status === 'pending' && r.due_on > today).sort((a, b) => a.due_on.localeCompare(b.due_on))
   const byDate = secondsByDate(ai.logs)
-  const totalSec = ai.logs.reduce((s, l) => s + l.seconds, 0)
+  const studiedDays = new Set([...[...byDate].filter(([, v]) => v >= 60).map(([d]) => d), ...ai.attempts.map((a) => a.study_date)]).size
   const todaySec = byDate.get(today) ?? 0
   const streak = streakDays(ai.logs, ai.attempts)
   const overall = steps.reduce((s, x) => s + x.rate, 0) / steps.length
@@ -66,7 +66,7 @@ export default function AiHome() {
             <Target size={15} /> 오늘의 추천 학습
           </div>
           <div className="mt-1 text-sm opacity-80">
-            오늘 {fmtMin(todaySec)} 공부 · 문제 {todayAttempts.length}개 ({todayAttempts.filter((a) => a.correct).length} 정답)
+            {todaySec >= 60 || todayAttempts.length ? '오늘 공부 ✓' : '오늘은 아직이에요'} · 문제 {todayAttempts.length}개 ({todayAttempts.filter((a) => a.correct).length} 정답)
           </div>
         </div>
         <div className="divide-y divide-zinc-100 dark:divide-zinc-800">
@@ -95,7 +95,7 @@ export default function AiHome() {
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Stat label="현재 학습 단계" value={`STEP ${cur}`} hint={steps[cur - 1]?.title} />
         <Stat label="전체 로드맵 진행률" value={Math.round(overall * 100)} unit="%" hint={`완료 단원 ${steps.reduce((s, x) => s + x.done, 0)}개`} />
-        <Stat label="누적 학습 시간" value={fmtMin(totalSec)} hint={`오늘 ${fmtMin(todaySec)}`} />
+        <Stat label="공부한 날" value={studiedDays} unit="일" hint={todaySec >= 60 || todayAttempts.length ? '오늘 완료' : '오늘 아직'} />
         <Stat label="연속 학습" value={streak} unit="일" hint={streak ? <span className="inline-flex items-center gap-1"><Flame size={12} className="text-orange-500" />계속 이어가요</span> : '오늘 시작해 보세요'} />
       </div>
 
@@ -262,13 +262,11 @@ function StudyCalendar({ byDate, attemptsByDate }: { byDate: Map<string, number>
   const [month, setMonth] = useState(monthStart(today))
   const days = monthGrid(month)
   const monthKey = month.slice(0, 7)
-  const monthSec = [...byDate].filter(([d]) => d.startsWith(monthKey)).reduce((s, [, v]) => s + v, 0)
   const studyDays = new Set([...[...byDate].filter(([d, s]) => d.startsWith(monthKey) && s >= 60).map(([d]) => d), ...[...attemptsByDate.keys()].filter((d) => d.startsWith(monthKey))]).size
-  const tone = (sec: number) => (sec >= 3600 ? 'bg-blue-600 text-white' : sec >= 1800 ? 'bg-blue-400 text-white' : sec >= 600 ? 'bg-blue-200 dark:bg-blue-800' : sec > 0 ? 'bg-blue-100 dark:bg-blue-950' : '')
   return (
     <Card
       title="학습 캘린더"
-      sub={`${Number(month.slice(5, 7))}월 · ${studyDays}일 공부 · ${fmtMin(monthSec)}`}
+      sub={`${Number(month.slice(5, 7))}월 · ${studyDays}일 공부`}
       action={
         <div className="flex items-center gap-1">
           <button className="btn-ghost p-1.5" onClick={() => setMonth(addMonths(month, -1))} aria-label="이전 달">
@@ -290,20 +288,21 @@ function StudyCalendar({ byDate, attemptsByDate }: { byDate: Map<string, number>
           const inMonth = d.startsWith(monthKey)
           const sec = byDate.get(d) ?? 0
           const n = attemptsByDate.get(d) ?? 0
+          const studied = sec >= 60 || n > 0
           return (
             <div
               key={d}
-              title={`${d} · ${fmtMin(sec)} · 문제 ${n}개`}
-              className={cx('flex h-11 flex-col items-center justify-center rounded-lg text-xs sm:h-12', !inMonth && 'opacity-30', tone(sec) || (n ? 'bg-zinc-100 dark:bg-zinc-800' : ''), d === today && 'ring-2 ring-blue-500')}
+              title={`${d} · ${studied ? '공부함' : '안 함'}${n ? ` · 문제 ${n}개` : ''}`}
+              className={cx('flex h-11 flex-col items-center justify-center rounded-lg text-xs sm:h-12', !inMonth && 'opacity-30', studied && 'bg-emerald-50 dark:bg-emerald-950/40', d === today && 'ring-2 ring-blue-500')}
             >
               <span className="tabular-nums">{Number(d.slice(8))}</span>
-              {sec >= 60 && <span className="text-[9px] leading-none opacity-80">{Math.round(sec / 60)}분</span>}
+              {studied && <Check size={13} strokeWidth={3} className="text-emerald-600" />}
             </div>
           )
         })}
       </div>
       <p className="mt-2 flex items-center gap-1 text-[11px] text-zinc-500">
-        <Clock size={11} /> 화면을 보며 실제로 조작한 시간만 기록돼요 (3분 이상 아무 조작이 없으면 멈춤).
+        <Check size={11} /> 공부한 날에 표시돼요.
       </p>
     </Card>
   )

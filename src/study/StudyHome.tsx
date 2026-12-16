@@ -1,16 +1,16 @@
 import { useMemo, useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { Play, RotateCw, Flame, Clock, CalendarClock, Sparkles, ChevronRight, Copy, CheckCircle2, AlertTriangle } from 'lucide-react'
+import { Play, RotateCw, Flame, CalendarClock, Sparkles, ChevronRight, Copy, CheckCircle2, AlertTriangle } from 'lucide-react'
 import { useStudy } from './useStudy'
 import { useStartStudy } from './useStartStudy'
 import { useData } from '../hooks/useData'
 import { Badge, Card, ErrorText, Field, Hint, Input, PageTitle, Progress, Stat } from '../components/ui'
-import { BarSeries, LineSeries } from '../components/charts'
+import { LineSeries } from '../components/charts'
 import { fmtFull, fmtMD, todayKST } from '../lib/date'
 import { weekStats } from '../lib/domain'
 import { CARD_MAP, CONCEPT_MAP, CURRICULUM, SUBJECTS } from './content'
 import { MODE_INFO, analyze, buildPlan, describePlan, skillKey, skillScore } from './engine'
-import { accuracyByDate, activeDates, dday, fmtHM, minutesByDay, monthly, secondsOn, streakDays, totalSeconds, wrongNotes } from './stats'
+import { accuracyByDate, activeDates, dday, monthly, secondsOn, streakDays, wrongNotes } from './stats'
 import type { SessionState, StudyMode } from './types'
 import SETUP_SQL from '../../supabase/study_setup_all.sql?raw'
 import { buildGptPrompt } from './gptPrompt'
@@ -24,6 +24,7 @@ import { CalendarRange } from 'lucide-react'
 import { ClipboardCheck } from 'lucide-react'
 import { FRESH_GPT } from './content'
 import { SubjectHub } from '../subjects/SubjectHub'
+import { StudiedToday, StudyCheckCard } from '../subjects/StudyCheck'
 
 export default function StudyHome() {
   const st = useStudy()
@@ -46,7 +47,6 @@ function Home() {
   const notes = useMemo(() => wrongNotes(st.attempts), [st.attempts])
   const openNotes = notes.filter((n) => !n.resolved)
   const acc = accuracyByDate(st.attempts, 14, today)
-  const mins = minutesByDay(st.sessions, 28, today)
   const months = monthly(st.sessions, st.attempts, 6, today)
   const baseline = st.records.filter((r) => r.attempts != null).reduce((s, r) => s + (r.category === 'practice_total' || r.category === 'basic_skill' ? r.attempts ?? 0 : 0), 0)
   const examD = dday(st.profile.exam_date, today)
@@ -115,11 +115,9 @@ function Home() {
             {active && <div className="mt-2 text-xs opacity-80">{MODE_INFO[active.mode].label} · {fmtMD(active.study_date)}에 시작한 학습을 그대로 이어서 해요.</div>}
           </div>
           <div className="p-4">
-            <div className="mb-1 flex justify-between text-xs text-zinc-500">
-              <span>오늘 공부 {fmtHM(todaySec)} / 목표 {st.profile.daily_goal_minutes}분</span>
-              <span>{Math.min(100, Math.round((todaySec / goalSec) * 100))}%</span>
+            <div className="text-sm">
+              <StudiedToday done={dates.has(today)} />
             </div>
-            <Progress value={todaySec / goalSec} />
             <ErrorText>{err}</ErrorText>
           </div>
         </section>
@@ -142,7 +140,7 @@ function Home() {
       {/* 핵심 지표 */}
       <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
         <Card><Stat label="연속 공부 일수" value={streak} unit="일" hint={<span className="inline-flex items-center gap-1"><Flame size={12} />{dates.has(today) ? '오늘 완료' : '오늘 아직'}</span>} /></Card>
-        <Card><Stat label="누적 공부 시간" value={fmtHM(totalSeconds(st.sessions))} hint={<span className="inline-flex items-center gap-1"><Clock size={12} />사이트에서 측정한 시간</span>} /></Card>
+        <Card><Stat label="이번 달 공부한 날" value={[...dates].filter((d) => d.slice(0, 7) === today.slice(0, 7)).length} unit="일" hint={`${Number(today.slice(5, 7))}월 1일부터`} /></Card>
         <Card><Stat label="누적 문제 풀이" value={st.totalAttempts + baseline} unit="문제" hint={`사이트 ${st.totalAttempts} + 초기 기록 ${baseline}`} /></Card>
         <Card>
           <Stat
@@ -221,9 +219,7 @@ function Home() {
             <p className="text-sm text-zinc-500">문제를 풀면 날짜별 정답률이 표시돼요.</p>
           )}
         </Card>
-        <Card title="주간 학습 기록 (최근 4주)" sub="하루 공부 시간(분)">
-          <BarSeries data={mins} x="date" xFormat={fmtMD} series={[{ key: 'min', label: '공부 시간', color: 'var(--c-run)' }]} reference={{ y: st.profile.daily_goal_minutes, label: `목표 ${st.profile.daily_goal_minutes}분` }} valueFormat={(v) => `${v}분`} height={200} />
-        </Card>
+        <StudyCheckCard />
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2">
@@ -234,7 +230,6 @@ function Home() {
                 <tr>
                   <th className="th pl-4">월</th>
                   <th className="th text-right">공부일</th>
-                  <th className="th text-right">시간</th>
                   <th className="th text-right">문제</th>
                   <th className="th pr-4 text-right">정답률</th>
                 </tr>
@@ -244,7 +239,6 @@ function Home() {
                   <tr key={m.month} className="border-b border-zinc-50 last:border-0 dark:border-zinc-800/50">
                     <td className="td pl-4">{Number(m.month.slice(5))}월</td>
                     <td className="td text-right tabular-nums">{m.days}일</td>
-                    <td className="td text-right tabular-nums">{fmtHM(m.min * 60)}</td>
                     <td className="td text-right tabular-nums">{m.questions}</td>
                     <td className="td pr-4 text-right tabular-nums">{m.rate != null ? `${m.rate}%` : '-'}</td>
                   </tr>
@@ -336,7 +330,7 @@ function TodayHero() {
       <div className="space-y-1.5 p-4">
         <div className="flex justify-between text-xs text-zinc-500">
           <span>
-            완료 {done.length}/{active.length} · 시험 공부 {Math.round(sec / 60)}/{todayPlan?.planned_minutes ?? 0}분
+            완료 {done.length}/{active.length} · <StudiedToday done={done.length > 0 || sec >= 60} />
           </span>
           <Link to="/study/plan" className="underline">
             캘린더 · 계획
@@ -375,7 +369,7 @@ function PlanEntry() {
         <div className="min-w-0 flex-1">
           <div className="font-semibold">{g ? `${g.exam_name} · D-${diffDays(g.exam_date, plan.today)}` : '시험 목표 · 학습 캘린더'}</div>
           <div className="truncate text-xs text-zinc-500">
-            {g && p ? `${PHASE_LABEL[p.phase] ?? p.phase} · 영어 ${Math.round(sec / 60)}/${p.planned_minutes}분 · 항목 ${done}/${tasks.length}${next ? ` · 다음: ${next.title}` : ''}` : g ? '오늘 계획을 만드는 중…' : '시험 목표를 추가하면 날짜별 계획이 만들어져요'}
+            {g && p ? `${PHASE_LABEL[p.phase] ?? p.phase} · 항목 ${done}/${tasks.length}${done > 0 || sec >= 60 ? ' · 오늘 공부 ✓' : ''}${next ? ` · 다음: ${next.title}` : ''}` : g ? '오늘 계획을 만드는 중…' : '시험 목표를 추가하면 날짜별 계획이 만들어져요'}
           </div>
         </div>
         <span className="btn-primary pointer-events-none shrink-0">계획 보기</span>

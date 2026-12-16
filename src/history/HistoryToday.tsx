@@ -1,10 +1,9 @@
 // 오늘의 한국사 — 계획 항목을 순서대로 (이야기 → 키워드 → 관계·타임라인 → 확인 문제 → 섞어 풀기 → 심화 실전)
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { ArrowLeft, BookOpen, CheckCircle2, Clock, KeyRound, ListChecks, Network, Pause, Shuffle, Trophy, XCircle } from 'lucide-react'
+import { ArrowLeft, BookOpen, CheckCircle2, KeyRound, ListChecks, Network, Pause, Shuffle, Trophy, XCircle } from 'lucide-react'
 import { Badge, ErrorText, Progress, cx } from '../components/ui'
 import { todayKST } from '../lib/date'
-import { fmtHM } from '../study/stats'
 import { MODE_LABEL, STEP_MAP } from './curriculum'
 import { buildPlan, pace, planMinutes, statusOf, STATUS_LABEL } from './engine'
 import { DEFAULT_SETTINGS, khApi, todaySessions, useHistory } from './useHistory'
@@ -163,7 +162,6 @@ function Runner({ session }: { session: KhSession }) {
   const unit = item.kind !== 'quiz' ? h.catalog.unitMap.get(item.unit_key) : item.unit_key ? h.catalog.unitMap.get(item.unit_key) : undefined
   const step = unit ? STEP_MAP.get(unit.step) : undefined
   const color = step?.color ?? '#a16207'
-  const totalSec = base.current + live
   const prefix = `${state.idx}:`
   const results: Record<string, Answered> = {}
   for (const [k, v] of Object.entries(state.results)) if (k.startsWith(prefix)) results[k.slice(prefix.length)] = v
@@ -176,7 +174,7 @@ function Runner({ session }: { session: KhSession }) {
         </button>
         <div className="flex-1" />
         <span className="flex items-center gap-1 text-xs tabular-nums text-zinc-500">
-          <Clock size={13} /> {fmtHM(totalSec)} / 약 {planMinutes(plan)}분
+          약 {planMinutes(plan)}분 분량
         </span>
       </div>
       <SaveStatus />
@@ -270,8 +268,8 @@ function SessionSummary({ session, onMore }: { session: KhSession; onMore: () =>
         </div>
         <div className="mt-4 grid grid-cols-3 gap-3 text-center">
           <div>
-            <div className="text-xs text-zinc-500">공부 시간</div>
-            <div className="text-xl font-bold">{fmtHM(session.seconds)}</div>
+            <div className="text-xs text-zinc-500">오늘 공부</div>
+            <div className="text-xl font-bold text-emerald-600">✓</div>
           </div>
           <div>
             <div className="text-xs text-zinc-500">푼 문제</div>

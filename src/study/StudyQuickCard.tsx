@@ -4,7 +4,8 @@ import { useStudy } from './useStudy'
 import { useStartStudy } from './useStartStudy'
 import { buildPlan, describePlan } from './engine'
 import { todayKST } from '../lib/date'
-import { secondsOn, fmtHM } from './stats'
+import { activeDates } from './stats'
+import { StudiedToday } from '../subjects/StudyCheck'
 import type { SessionState } from './types'
 
 /** 메인 대시보드 상단: 버튼 한 번으로 오늘의 공부 시작 */
@@ -14,7 +15,7 @@ export default function StudyQuickCard() {
   if (!st.ready || st.loading) return null
   const today = todayKST()
   const plan = describePlan(buildPlan('daily', st.profile.daily_goal_minutes, st.progress, today))
-  const done = secondsOn(st.sessions, today)
+  const studied = activeDates(st.sessions, st.attempts).has(today)
   const as = active?.state as SessionState | undefined
   return (
     <section className="card flex flex-col gap-3 p-4 sm:flex-row sm:items-center">
@@ -22,7 +23,7 @@ export default function StudyQuickCard() {
         <GraduationCap className="mt-0.5 shrink-0 text-blue-600" size={22} />
         <div className="min-w-0">
           <div className="text-sm font-semibold">
-            오늘의 공부 <span className="font-normal text-zinc-500">· {fmtHM(done)} / {st.profile.daily_goal_minutes}분</span>
+            오늘의 공부 <span className="font-normal">· <StudiedToday done={studied} /></span>
           </div>
           <div className="truncate text-xs text-zinc-500">{plan.join(' · ')}</div>
         </div>

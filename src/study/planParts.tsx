@@ -80,7 +80,7 @@ function ResultFields({ task, onClose, grammarPrefill, onSaved }: { task: PlanTa
     Object.fromEntries(sections.map((s) => [s, s === 'grammar' && grammarPrefill ? { c: String(grammarPrefill.correct), t: String(grammarPrefill.total) } : { c: '', t: String(SECTION_TOTAL[s]) }])),
   )
   const [label, setLabel] = useState(task.kind === 'full_mock' ? `전 영역 모의고사 ${fmtMD(task.plan_date)}` : `${SECTION_LABEL[sections[0]]} ${task.title.includes('진단') ? '진단' : '실전'} ${fmtMD(task.plan_date)}`)
-  const [mins, setMins] = useState(() => String(Math.round(timerSeconds(task.id) / 60) || ''))
+  const [mins] = useState(() => String(Math.round(timerSeconds(task.id) / 60) || ''))
   const [err, setErr] = useState<string | null>(null)
   const saving = useRef(false)
   const save = () => {
@@ -128,9 +128,6 @@ function ResultFields({ task, onClose, grammarPrefill, onSaved }: { task: PlanTa
           </Field>
         </div>
       ))}
-      <Field label="실제 공부 시간 (분)">
-        <Input type="number" inputMode="numeric" value={mins} onChange={(e) => setMins(e.target.value)} placeholder="타이머를 썼다면 자동으로 채워져요" />
-      </Field>
       {grammarPrefill && <Hint>문법은 오늘 푼 사이트 모의고사 결과로 채웠어요.</Hint>}
       {task.target_correct != null && sections.length === 1 && <Hint>목표: {task.target_correct}개 이상</Hint>}
       <ErrorText>{err}</ErrorText>
