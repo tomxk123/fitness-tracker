@@ -3,7 +3,8 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type React
 import { ArrowRight, BookOpen, CheckCircle2, ChevronDown, ChevronUp, ExternalLink, Lightbulb, Loader2, RotateCcw, Star, XCircle } from 'lucide-react'
 import { Badge, cx } from '../components/ui'
 import { todayKST } from '../lib/date'
-import { applyAnswer, recentAccuracy } from './engine'
+import { applyAnswer, Q_SECONDS, recentAccuracy } from './engine'
+import { CAUSE_LABEL, causeOf, type Confidence } from '../learn/core'
 import { LEVEL_LABEL, QTYPE_LABEL, fmtYear } from './curriculum'
 import { khApi, useHistory } from './useHistory'
 import type { KhAttempt, KhImage, KhKeyword, KhMode, KhProgress, KhQuestion, KhRelation, KhTimelineItem, KhUnit } from './types'
@@ -207,19 +208,21 @@ export function useRecordAnswer() {
   const h = useHistory()
   const ref = useRef(h)
   ref.current = h
-  return useCallback((q: KhQuestion, chosen: string, hint: boolean, mode: KhMode, sessionId: string | null, timeMs: number) => {
+  return useCallback((q: KhQuestion, chosen: string, hint: boolean, mode: KhMode, sessionId: string | null, timeMs: number, confidence: Confidence | null = null) => {
     const s = ref.current
     const today = todayKST()
     const correct = chosen === q.answer
     const firstTime = !s.attempts.some((a) => a.question_key === q.question_key)
-    const att: KhAttempt = { question_key: q.question_key, concept_key: q.concept_key, level: q.level, correct, used_hint: hint, chosen, mode, session_id: sessionId, time_ms: Math.min(timeMs, 3600000), study_date: today, answered_at: new Date().toISOString() }
     const prev = s.progress.get(q.concept_key)
-    const next: KhProgress = applyAnswer(prev, q, { correct, hint, mode, today, firstTime, recent: recentAccuracy([...s.attempts, att], q.concept_key), cat: s.catalog })
+    const timeLimitMs = mode === 'real' ? Q_SECONDS[q.level] * 1000 : null
+    const cause = causeOf({ correct, hint, confidence, timeMs, timeLimitMs, confusedWith: null, strongConcept: (prev?.mastery ?? 0) >= 0.8 })
+    const att: KhAttempt = { question_key: q.question_key, concept_key: q.concept_key, level: q.level, correct, used_hint: hint, chosen, mode, session_id: sessionId, time_ms: Math.min(timeMs, 3600000), study_date: today, answered_at: new Date().toISOString(), confidence, error_cause: cause, time_limit_ms: timeLimitMs }
+    const next: KhProgress = applyAnswer(prev, q, { correct, hint, confidence, examDate: s.settings?.exam_date ?? null, mode, today, firstTime, recent: recentAccuracy([...s.attempts, att], q.concept_key), cat: s.catalog })
     s.addLocalAttempts([att])
     s.setLocalProgress([next])
     s.enqueue('문제 풀이 기록', () => khApi.insertAttempts([att]))
     s.enqueue('개념 숙달도', () => khApi.upsertProgress([next]))
-    return { correct, prev, next, firstTime }
+    return { correct, prev, next, firstTime, cause }
   }, [])
 }
 
@@ -236,10 +239,12 @@ export interface Answered {
   chosen: string
   correct: boolean
   hint: boolean
+  confidence?: Confidence | null
+  cause?: string | null
 }
 
 /** 문제 1개: 선택 → 확인 → 정답·해설·선택지별 해설 */
-export function QuestionCard({ q, onSubmit, answered, onNext, nextLabel = '다음 문제', badge }: { q: KhQuestion; onSubmit: (chosen: string, hint: boolean) => void; answered: Answered | null; onNext?: () => void; nextLabel?: string; badge?: ReactNode }) {
+export function QuestionCard({ q, onSubmit, answered, onNext, nextLabel = '다음 문제', badge }: { q: KhQuestion; onSubmit: (chosen: string, hint: boolean, confidence: Confidence | null) => void; answered: Answered | null; onNext?: () => void; nextLabel?: string; badge?: ReactNode }) {
   const order = useMemo(() => seededShuffle(q.choices.map((c, i) => ({ c, note: q.choice_notes[i] ?? '' })), q.question_key), [q])
   const [sel, setSel] = useState<string | null>(null)
   const [hint, setHint] = useState(false)
@@ -256,7 +261,7 @@ export function QuestionCard({ q, onSubmit, answered, onNext, nextLabel = '다�
       const n = Number(e.key)
       if (!done && n >= 1 && n <= order.length) setSel(order[n - 1].c)
       else if (e.key === 'Enter') {
-        if (!done && sel) onSubmit(sel, hint)
+        if (!done && sel) onSubmit(sel, hint, 'sure')
         else if (done && onNext) onNext()
       } else return
       e.preventDefault()
@@ -312,9 +317,18 @@ export function QuestionCard({ q, onSubmit, answered, onNext, nextLabel = '다�
 
       {!done ? (
         <div className="flex flex-wrap items-center gap-2">
-          <button className="btn-primary flex-1 py-2.5" disabled={!sel} onClick={() => sel && onSubmit(sel, hint)}>
-            정답 확인
-          </button>
+          <div className="w-full text-xs text-zinc-500">{sel ? '이 답, 얼마나 확신해요? 누르면 채점돼요 (찍어서 맞힌 건 실력으로 세지 않아요)' : '답을 고른 뒤 확신 정도를 눌러 주세요'}</div>
+          <div className="grid flex-1 grid-cols-3 gap-2">
+            <button className="btn-primary py-2.5" disabled={!sel} onClick={() => sel && onSubmit(sel, hint, 'sure')}>
+              확실해요
+            </button>
+            <button className="btn-outline py-2.5" disabled={!sel} onClick={() => sel && onSubmit(sel, hint, 'unsure')}>
+              헷갈려요
+            </button>
+            <button className="btn-outline py-2.5" disabled={!sel} onClick={() => sel && onSubmit(sel, hint, 'guess')}>
+              찍었어요
+            </button>
+          </div>
           {!hint ? (
             <button className="btn-outline" onClick={() => setHint(true)}>
               <Lightbulb size={15} />
@@ -326,7 +340,10 @@ export function QuestionCard({ q, onSubmit, answered, onNext, nextLabel = '다�
       ) : (
         <div className="space-y-2">
           <div className={cx('rounded-xl p-3 text-sm leading-6', answered!.correct ? 'bg-emerald-50 text-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-100' : 'bg-red-50 text-red-900 dark:bg-red-950/40 dark:text-red-100')}>
-            <div className="mb-1 font-semibold">{answered!.correct ? (answered!.hint ? '정답이에요 (힌트 사용)' : '정답이에요!') : `오답이에요 — 정답: ${q.answer}`}</div>
+            <div className="mb-1 font-semibold">
+              {answered!.correct ? (answered!.hint ? '정답이에요 (힌트 사용)' : answered!.confidence === 'guess' ? '정답 — 하지만 찍었어요 (다른 변형 문제로 다시 확인)' : answered!.confidence === 'unsure' ? '정답 — 헷갈렸어요 (다른 변형 문제로 다시 확인)' : '정답이에요!') : `오답이에요 — 정답: ${q.answer}`}
+            </div>
+            {answered!.cause && !answered!.correct && <div className="mb-1 text-xs opacity-80">원인 추정: {CAUSE_LABEL[answered!.cause as keyof typeof CAUSE_LABEL] ?? answered!.cause}</div>}
             {q.explanation}
           </div>
           <div className="flex items-center justify-between text-xs text-zinc-500">
@@ -394,11 +411,11 @@ export function QuizRunner({
   const ans = results[key] ?? null
   const isExtra = idx >= keys.length
 
-  const submit = (chosen: string, hint: boolean) => {
-    const r = record(q, chosen, hint, mode, sessionId, Date.now() - started.current)
-    onResult(key, { chosen, correct: r.correct, hint })
-    // 재도전: 틀린 개념의 아직 안 푼 다른 변형 문제 1개 (이 묶음에서 그 개념은 한 번만)
-    if (!r.correct && retry && !isExtra) {
+  const submit = (chosen: string, hint: boolean, confidence: Confidence | null) => {
+    const r = record(q, chosen, hint, mode, sessionId, Date.now() - started.current, confidence)
+    onResult(key, { chosen, correct: r.correct, hint, confidence, cause: r.cause })
+    // 재도전: 틀렸거나 찍어서·헷갈려서 맞힌 개념은 아직 안 푼 다른 변형 문제 1개로 다시 확인 (이 묶음에서 그 개념은 한 번만)
+    if ((!r.correct || confidence === 'guess' || confidence === 'unsure') && retry && !isExtra) {
       const used = new Set(all)
       const conceptAlready = extra.some((k) => h.catalog.qmap.get(k)?.concept_key === q.concept_key)
       if (!conceptAlready) {

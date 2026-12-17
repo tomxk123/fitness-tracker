@@ -127,6 +127,10 @@ export interface KhAttempt {
   time_ms: number | null
   study_date: string
   answered_at: string
+  // 13_study_coach.sql 이후 저장 (열이 없으면 보내지 않음)
+  confidence?: 'sure' | 'unsure' | 'guess' | null
+  error_cause?: 'concept' | 'confusion' | 'careless' | 'time' | 'guess_correct' | 'unsure_correct' | null
+  time_limit_ms?: number | null
 }
 export interface KhUnitProgress {
   unit_key: string

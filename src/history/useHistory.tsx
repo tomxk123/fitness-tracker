@@ -38,12 +38,17 @@ function check<T>(r: { data: T; error: { message: string } | null }): T {
   return r.data
 }
 
+let khCoachCols = false
+
 export const khApi = {
   async upsertProgress(rows: KhProgress[]) {
     check(await supabase.from('kh_progress').upsert(rows.map((r) => ({ ...r, mastery: Math.min(1, Math.max(0, r.mastery)) })), { onConflict: 'user_id,concept_key' }))
   },
   async insertAttempts(rows: KhAttempt[]) {
-    if (rows.length) check(await supabase.from('kh_attempts').insert(rows))
+    if (!rows.length) return
+    // 확신도·원인 열(13_study_coach.sql)이 없으면 빼고 저장
+    const clean = khCoachCols ? rows : rows.map(({ confidence: _c, error_cause: _e, time_limit_ms: _t, ...r }) => r)
+    check(await supabase.from('kh_attempts').insert(clean))
   },
   async upsertUnitProg(row: KhUnitProgress) {
     check(await supabase.from('kh_unit_progress').upsert(row, { onConflict: 'user_id,unit_key' }))
@@ -93,7 +98,7 @@ export function HistoryProvider({ children }: { children: ReactNode }) {
       }
       setReady(true)
       const since = new Date(Date.now() - 120 * 86400000).toISOString()
-      const [u, c, q, p, a, up, s, st] = await Promise.all([
+      const [u, c, q, p, a, up, s, st, cc] = await Promise.all([
         supabase.from('kh_units').select('*'),
         supabase.from('kh_concepts').select('*'),
         supabase.from('kh_questions').select('*'),
@@ -102,7 +107,9 @@ export function HistoryProvider({ children }: { children: ReactNode }) {
         supabase.from('kh_unit_progress').select('*'),
         supabase.from('kh_sessions').select('*').gte('started_at', since).order('started_at', { ascending: true }),
         supabase.from('kh_settings').select('*').maybeSingle(),
+        supabase.from('kh_attempts').select('confidence,error_cause,time_limit_ms').limit(1),
       ])
+      khCoachCols = !cc.error
       setDb({
         units: (check(u) as Record<string, unknown>[]).map(normUnit),
         concepts: (check(c) as Record<string, unknown>[]).map(normConcept),

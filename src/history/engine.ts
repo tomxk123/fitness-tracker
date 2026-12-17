@@ -1,4 +1,5 @@
 // 한국사 학습 엔진 — 콘텐츠 목록 · 적응형 난이도 · 간격 반복 · 오늘의 계획 · 준비도 · 진도 페이스
+import { nextReview, reviewGrade, type Confidence } from '../learn/core'
 import { addDays, diffDays } from '../lib/date'
 import { KH_STEPS, MINUTE_MODES, STEP_MAP, TOTAL_WEIGHT } from './curriculum'
 import type { KhAttempt, KhConcept, KhMode, KhProgress, KhQuestion, KhSettings, KhUnit, KhUnitProgress, PlanItem } from './types'
@@ -134,6 +135,8 @@ export function computeMastery(p: KhProgress, recent: number | null): number {
 export interface AnswerInput {
   correct: boolean
   hint: boolean
+  confidence?: Confidence | null // 확실함·헷갈림·찍음 (찍어서·헷갈려서 맞힌 것은 레벨 근거로 세지 않음)
+  examDate?: string | null // 시험이 가까우면 복습 간격을 줄임
   mode: KhMode
   today: string
   firstTime: boolean // 이 문제를 처음 본 경우 (새 변형 문제)
@@ -165,11 +168,12 @@ export function applyAnswer(prev: KhProgress | undefined, q: KhQuestion, a: Answ
     p.last_wrong_at = now
   }
 
-  // 난이도
-  const clean = a.correct && !a.hint
+  // 난이도 — 힌트·찍기로 맞힌 것은 실력 근거가 아님, 레벨을 올리는 근거는 '확실하게' 맞힌 새 문제만
+  const clean = a.correct && !a.hint && a.confidence !== 'guess'
+  const solid = clean && a.confidence !== 'unsure'
   if (q.level >= p.level) {
     // 현재 레벨 이상의 새 문제를 힌트 없이 맞히면 현재 레벨 통과 근거 1개 (한 번에 한 단계씩만 올라감)
-    if (clean && a.firstTime) {
+    if (solid && a.firstTime) {
       if (!p.level_correct.includes(q.question_key)) p.level_correct.push(q.question_key)
       const need = needAt(a.cat, q.concept_key, p.level)
       if (p.level_correct.length >= Math.max(1, need)) {
@@ -202,16 +206,17 @@ export function applyAnswer(prev: KhProgress | undefined, q: KhQuestion, a: Answ
     p.first_learned_on ??= a.today
     if (!a.correct) p.weak = true
   } else if (a.mode === 'review') {
-    if (clean) p.box = Math.min(5, p.box + 1)
-    else if (!a.correct) p.box = 1
-    p.next_review_on = addDays(a.today, a.correct && !a.hint ? BOX_DAYS[p.box] : 1)
+    // 복습 결과 등급: 틀림 → 처음부터, 찍기·힌트 → 한 단계 뒤로, 헷갈림 → 같은 간격, 확실 → 다음 단계 (시험이 가까우면 간격 단축)
+    const nx = nextReview(p.box, reviewGrade({ correct: a.correct, hint: a.hint, confidence: a.confidence ?? null }), a.today, { weak: p.weak, examDate: a.examDate })
+    p.box = nx.stage
+    p.next_review_on = nx.due
   } else if (!a.correct) {
     p.box = 1
     p.next_review_on = addDays(a.today, 1)
   }
 
-  // 약점 해제: 새 변형 문제를 힌트 없이 맞히거나 연속 2번 정답
-  if (clean && (a.firstTime || p.correct_streak >= 2)) p.weak = false
+  // 약점 해제: 새 변형 문제를 힌트 없이 확실하게 맞히거나 연속 2번 정답
+  if (solid && (a.firstTime || p.correct_streak >= 2)) p.weak = false
   p.mastery = computeMastery(p, a.recent)
   return p
 }
