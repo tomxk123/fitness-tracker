@@ -1,7 +1,7 @@
 // 계획 재계산 → Supabase 반영 (완료한 일정·실제 기록·고정 항목은 바꾸지 않음)
 import { supabase } from '../lib/supabase'
 import { addDays, toKstDate } from '../lib/date'
-import { closeDay, evalTask, generateDays, dayBudget, readiness, type DayData, type KeepInfo, type PlanData } from './planner'
+import { closeDay, evalTask, generateDays, readiness, type DayData, type KeepInfo, type PlanData } from './planner'
 import type { DailyPlan, PlanSettings, PlanTask, StudyExam } from './goals'
 
 export type RecalcReason = 'daily' | 'session' | 'manual' | 'settings'
@@ -33,7 +33,7 @@ export interface RecalcSummary {
 /**
  * 1) 오늘까지의 항목 중 실제 기록으로 끝난 것은 '완료'로 저장
  * 2) 지난날 마감 (상태·실제 시간 스냅샷) — 이후로는 다시 만들지 않음
- * 3) 최근 7일 동안 못 한 분량을 남은 날에 재분배 (하루 최대 시간 이내)
+ * 3) 못 한 분량은 쌓지 않고, 남은 날의 우선순위만 최신 기록으로 다시 정함
  * 4) from(오늘 또는 내일)부터 시험일까지: 고정한 날은 그대로, 완료·직접 추가·고정 항목은 유지하고 나머지 자동 항목만 다시 생성
  */
 export async function runRecalc(inp: RecalcInput, reason: RecalcReason): Promise<RecalcSummary> {
@@ -68,13 +68,9 @@ export async function runRecalc(inp: RecalcInput, reason: RecalcReason): Promise
     closed++
   }
 
-  // 3) 못 한 분량 재분배: 최근 7일 (계획 시간 - 실제 시간)
-  let deficit = 0
-  for (const p of inp.plans) {
-    if (p.plan_date >= today || p.plan_date < addDays(today, -7) || p.locked) continue
-    deficit += Math.max(0, p.planned_minutes - Math.round((p.actual_seconds ?? 0) / 60))
-  }
-  deficit = Math.min(deficit, 240) // 한꺼번에 몰아서 보충하지 않도록 상한
+  // 3) 못 한 분량은 다음 날로 쌓지 않음 — 남은 날 계획을 최신 기록(복습 밀림·재학습 대상)으로 다시 우선순위만 정함
+  //    (밀린 시간을 몰아서 늘리면 실제로 지키기 어려운 계획이 되고, 다시 밀리는 악순환이 생김)
+  const deficit = 0
   // 오늘 계획은 이미 시작했거나(완료 항목·연결된 세션) 오늘 만든 것이면 그대로 두고 내일부터 다시 계산
   const todayPlan = plansByDate.get(today)
   const todayStarted =
@@ -85,19 +81,6 @@ export async function runRecalc(inp: RecalcInput, reason: RecalcReason): Promise
   const regenToday = !todayPlan || (!todayStarted && (!todayFresh || reason === 'manual' || reason === 'settings'))
   const from = regenToday ? today : addDays(today, 1)
   const extra = new Map<string, number>()
-  if (deficit > 0) {
-    const days: string[] = []
-    for (let d = from; d < addDays(exam.exam_date, -1); d = addDays(d, 1)) if (!plansByDate.get(d)?.locked) days.push(d)
-    let left = deficit
-    const per = Math.ceil(deficit / Math.max(1, days.length))
-    for (const d of days) {
-      if (left <= 0) break
-      const room = Math.max(0, exam.daily_max_minutes - dayBudget(exam, settings, d))
-      const x = Math.min(room, per, left)
-      if (x > 0) extra.set(d, x)
-      left -= x
-    }
-  }
 
   // 4) 다시 만들기
   const keep = new Map<string, KeepInfo>()
@@ -137,7 +120,7 @@ export async function runRecalc(inp: RecalcInput, reason: RecalcReason): Promise
   // 시험일이 앞당겨졌으면 시험일 이후의 (고정하지 않은) 계획 삭제
   check(await supabase.from('study_daily_plans').delete().eq('exam_id', exam.id).gt('plan_date', exam.exam_date).gte('plan_date', today).eq('locked', false))
 
-  const r = readiness(data.sessions, data.records)
+  const r = readiness(data.sessions, data.records, data.mockAttempts)
   await supabase.from('study_plan_settings').upsert(
     {
       exam_id: exam.id,

@@ -36,9 +36,9 @@ export function useStartStudy() {
       }
       const minutes = skillOpts?.minutes ?? (mode === 'daily' ? st.profile.daily_goal_minutes : MODE_INFO[mode].minutes)
       const pick = !!skillOpts?.pick && !!retrySkill
-      const blocks = skillOpts?.blocks ?? (pick ? buildSkillPlan(retrySkill!, skillOpts) : buildPlan(mode, minutes, st.progress, today, retrySkill))
+      const blocks = skillOpts?.blocks ?? (pick ? buildSkillPlan(retrySkill!, skillOpts) : buildPlan(mode, minutes, st.model, st.progress, today, retrySkill))
       if (!blocks.length) throw new Error(skillOpts?.gptOnly ? '이 유형의 ChatGPT 문제가 아직 없어요. 요청문을 복사해 ChatGPT에 보내 주세요.' : '지금 추천할 학습이 없습니다.')
-      const state = newSessionState(blocks, st.progress)
+      const state = newSessionState(blocks, st.model)
       if (pick) {
         state.title = `${skillOpts?.gptOnly ? 'ChatGPT 문제' : '유형 학습'} · ${CONCEPT_MAP.get(retrySkill!)?.title}`
         state.focusSkill = retrySkill

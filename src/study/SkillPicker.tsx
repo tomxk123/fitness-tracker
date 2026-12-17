@@ -5,15 +5,9 @@ import { useStartStudy } from './useStartStudy'
 import { Badge, Card, ErrorText, Modal, Progress, cx } from '../components/ui'
 import { fmtMD, todayKST } from '../lib/date'
 import { CONCEPT_MAP, CURRICULUM, EXPECTED_CHOICES, LEVEL_LABEL } from './content'
-import { basicRate, examRate, skillInventory, skillKey, skillScore } from './engine'
+import { skillInventory } from './engine'
 import { buildSkillGptPrompt } from './gptPrompt'
-
-const STATUS: Record<string, { label: string; tone: 'neutral' | 'info' | 'good' | 'warn' }> = {
-  new: { label: '시작 전', tone: 'neutral' },
-  learning: { label: '학습 중', tone: 'info' },
-  reviewing: { label: '복습 중', tone: 'warn' },
-  mastered: { label: '숙달', tone: 'good' },
-}
+import { SKILL_STATE_LABEL, STATE_TONE, emptySkill, rateText } from './model'
 
 const LOW = 3 // 현재 레벨에서 남은 문제가 이보다 적으면 ChatGPT 요청 권장
 
@@ -31,16 +25,15 @@ export default function SkillPicker() {
 
   return (
     <section id="skills" className="scroll-mt-16">
-      <Card title="유형별 선택 학습" sub="원하는 문법 유형을 골라 바로 공부해요 · 숙련도 = 레벨 35% + 최근 정답률 45% + 며칠 뒤 기억률 20%">
+      <Card title="유형별 선택 학습" sub="실전 숙련도 = 처음 보는 문제와 실전 모의고사(2배)의 최근 정답률 · 다시 푼 문제·찍은 정답은 빼고 계산">
         <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
           {CURRICULUM.map((c, i) => {
-            const p = st.progress.get(skillKey(c.key))
+            const sm = st.model.skills.get(c.key) ?? emptySkill(c.key)
             const inv = skillInventory(c.key, answered)
-            const lvl = p?.level ?? 1
+            const lvl = sm.level
             const atLevel = inv.byLevel[lvl - 1]
             const low = atLevel.remaining < LOW
-            const s = STATUS[p?.status ?? 'new']
-            const due = p?.next_review_on && p.next_review_on <= today
+            const due = sm.dueOn && sm.dueOn <= today
             return (
               <div key={c.key} className="flex flex-col rounded-xl border border-zinc-200 p-3 dark:border-zinc-800">
                 <button className="text-left" onClick={() => setOpen(c.key)}>
@@ -49,17 +42,18 @@ export default function SkillPicker() {
                     <div className="min-w-0 flex-1">
                       <div className="font-semibold leading-snug">{c.title}</div>
                       <div className="mt-1 flex flex-wrap gap-1">
-                        <Badge tone={s.tone}>{s.label}</Badge>
-                        {p?.weak && <Badge tone="bad">취약</Badge>}
+                        <Badge tone={STATE_TONE[sm.state]}>{SKILL_STATE_LABEL[sm.state]}</Badge>
+                        {sm.lv5 && <Badge tone="good">Lv.5 실전 속도 확인</Badge>}
                         {due && <Badge tone="warn">오늘 복습</Badge>}
                       </div>
                     </div>
                     <div className="text-right">
-                      <div className="text-xl font-bold tabular-nums">{skillScore(p)}</div>
-                      <div className="text-[10px] text-zinc-400">숙련도</div>
+                      <div className="text-xl font-bold tabular-nums">{sm.score ?? <span className="text-sm font-semibold text-zinc-400">미측정</span>}</div>
+                      <div className="text-[10px] text-zinc-400">실전 숙련도</div>
                     </div>
                   </div>
-                  <Progress value={skillScore(p) / 100} className="mt-2" color={p?.weak ? 'var(--c-4)' : 'var(--c-strength)'} />
+                  <Progress value={(sm.score ?? 0) / 100} className="mt-2" color={sm.weak ? 'var(--c-4)' : 'var(--c-strength)'} />
+                  {sm.weak && sm.reasons[0] && <div className="mt-1.5 text-[11px] font-medium text-red-600 dark:text-red-400">{sm.reasons[0]}</div>}
                   <dl className="mt-2 grid grid-cols-2 gap-x-2 gap-y-0.5 text-[11px] text-zinc-500">
                     <dt>현재 레벨</dt>
                     <dd className="text-right text-zinc-700 dark:text-zinc-300">{lvl} · {LEVEL_LABEL[lvl]}</dd>
@@ -67,8 +61,10 @@ export default function SkillPicker() {
                     <dd className={cx('text-right', low ? 'font-semibold text-amber-600 dark:text-amber-400' : 'text-zinc-700 dark:text-zinc-300')}>
                       {atLevel.remaining}개 (전체 {inv.remainingAll}/{inv.total})
                     </dd>
+                    <dt>실전 모의고사</dt>
+                    <dd className="text-right text-zinc-700 dark:text-zinc-300">{rateText(sm.mock)}</dd>
                     <dt>복습 예정</dt>
-                    <dd className="text-right text-zinc-700 dark:text-zinc-300">{p?.next_review_on ? fmtMD(p.next_review_on) : '-'}</dd>
+                    <dd className="text-right text-zinc-700 dark:text-zinc-300">{sm.dueOn ? fmtMD(sm.dueOn) : '-'}</dd>
                     {inv.gptTotal > 0 && (
                       <>
                         <dt>ChatGPT 문제</dt>
@@ -79,7 +75,7 @@ export default function SkillPicker() {
                 </button>
                 <div className="mt-3 flex gap-1.5">
                   <button className="btn-primary flex-1 py-2" disabled={busy} onClick={() => startSkill(c.key)}>
-                    <Play size={14} /> {p && p.status !== 'new' ? '학습' : '개념부터 시작'}
+                    <Play size={14} /> {sm.introduced ? '학습' : '개념부터 시작'}
                   </button>
                   <button className={cx('btn-outline px-2.5 py-2 text-xs', low && 'border-amber-400 text-amber-700 dark:text-amber-400')} onClick={() => setOpen(c.key)}>
                     {low ? '문제 부족' : '상세'}
@@ -104,13 +100,11 @@ function SkillDetail({ skill, answered }: { skill: string; answered: Set<string>
   const [copied, setCopied] = useState(false)
   const [showPrompt, setShowPrompt] = useState(false)
   const c = CONCEPT_MAP.get(skill)!
-  const p = st.progress.get(skillKey(skill))
+  const sm = st.model.skills.get(skill) ?? emptySkill(skill)
   const inv = skillInventory(skill, answered)
-  const lvl = p?.level ?? 1
+  const lvl = sm.level
   const today = todayKST()
-  const prompt = useMemo(() => buildSkillGptPrompt(skill, st.progress, st.attempts, today), [skill, st.progress, st.attempts, today])
-  const br = basicRate(p)
-  const er = examRate(p)
+  const prompt = useMemo(() => buildSkillGptPrompt(skill, st.model, today), [skill, st.model, today])
   const low = inv.byLevel[lvl - 1].remaining < LOW
 
   // 시작에 성공하면 세션 화면으로 이동하며 이 창도 닫혀요
@@ -120,10 +114,30 @@ function SkillDetail({ skill, answered }: { skill: string; answered: Set<string>
     <div className="space-y-4">
       <div className="grid grid-cols-2 gap-2 text-center text-xs sm:grid-cols-4">
         <div className="rounded-lg bg-zinc-50 py-2 dark:bg-zinc-800/60"><div className="text-zinc-500">현재 레벨</div><div className="text-lg font-semibold">{lvl}</div><div className="text-[10px] text-zinc-500">{LEVEL_LABEL[lvl]}</div></div>
-        <div className="rounded-lg bg-zinc-50 py-2 dark:bg-zinc-800/60"><div className="text-zinc-500">숙련도</div><div className="text-lg font-semibold">{skillScore(p)}</div></div>
-        <div className="rounded-lg bg-zinc-50 py-2 dark:bg-zinc-800/60"><div className="text-zinc-500">기초 / 실전</div><div className="text-sm font-semibold">{br != null ? `${Math.round(br * 100)}%` : '-'} / {er != null ? `${Math.round(er * 100)}%` : '-'}</div></div>
-        <div className="rounded-lg bg-zinc-50 py-2 dark:bg-zinc-800/60"><div className="text-zinc-500">복습 예정</div><div className="text-sm font-semibold">{p?.next_review_on ? fmtMD(p.next_review_on) : '-'}</div></div>
+        <div className="rounded-lg bg-zinc-50 py-2 dark:bg-zinc-800/60"><div className="text-zinc-500">실전 숙련도</div><div className="text-lg font-semibold">{sm.score ?? '미측정'}</div>{sm.capped && <div className="text-[10px] text-amber-600">실전 난이도 근거 부족</div>}</div>
+        <div className="rounded-lg bg-zinc-50 py-2 dark:bg-zinc-800/60"><div className="text-zinc-500">상태</div><div className="text-sm font-semibold">{SKILL_STATE_LABEL[sm.state]}</div></div>
+        <div className="rounded-lg bg-zinc-50 py-2 dark:bg-zinc-800/60"><div className="text-zinc-500">복습 예정</div><div className="text-sm font-semibold">{sm.dueOn ? fmtMD(sm.dueOn) : '-'}</div></div>
       </div>
+      <dl className="grid grid-cols-2 gap-x-3 gap-y-1 rounded-lg border border-zinc-200 p-3 text-xs dark:border-zinc-800">
+        <dt className="text-zinc-500">처음 보는 문제 (최근 10개)</dt>
+        <dd className="text-right font-medium">{rateText(sm.fresh)}</dd>
+        <dt className="text-zinc-500">실전 모의고사 (60일)</dt>
+        <dd className="text-right font-medium">{rateText(sm.mock)}</dd>
+        <dt className="text-zinc-500">유형 숨긴 혼합 (30일)</dt>
+        <dd className="text-right font-medium">{rateText(sm.mixed)}</dd>
+        <dt className="text-zinc-500">시간 제한 실전형 (30일)</dt>
+        <dd className="text-right font-medium">{rateText(sm.timed)}</dd>
+        <dt className="text-zinc-500">유형을 알고 푼 연습 (30일)</dt>
+        <dd className="text-right font-medium">{rateText(sm.practice)}</dd>
+        <dt className="text-zinc-500">며칠 뒤 다시 풀었을 때</dt>
+        <dd className="text-right font-medium">{rateText(sm.retention)}</dd>
+      </dl>
+      {(sm.reasons.length > 0 || sm.nextAction) && (
+        <div className={cx('rounded-lg p-3 text-sm', sm.weak ? 'bg-red-50 text-red-900 dark:bg-red-950/40 dark:text-red-200' : 'bg-zinc-50 dark:bg-zinc-800/60')}>
+          {sm.reasons.length > 0 && <ul className="list-disc space-y-0.5 pl-4">{sm.reasons.map((r) => <li key={r}>{r}</li>)}</ul>}
+          {sm.nextAction && <div className="mt-1 font-semibold">다음: {sm.nextAction}</div>}
+        </div>
+      )}
 
       <div>
         <div className="mb-1 text-xs font-semibold text-zinc-500">레벨별 문제 (남은 문제 / 전체)</div>

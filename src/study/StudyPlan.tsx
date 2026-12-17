@@ -609,18 +609,19 @@ function TaskFields({ init, plan, onClose }: { init: Partial<PlanTask>; plan: Da
 function SkillTable({ plan }: { plan: Plan }) {
   const rows = [...plan.stats].sort((a, b) => Number(b.introduced) - Number(a.introduced) || b.priority - a.priority)
   const tone = (s: string) => (s === 'weak' ? 'bad' : s === 'confirmed' ? 'good' : s === 'site_high' ? 'warn' : 'neutral')
+  const r = (x: { rate: number | null; n: number; correct: number }) => (x.rate == null ? '-' : `${Math.round(x.rate * 100)}% (${x.correct}/${x.n})`)
   return (
-    <Card title="유형별 학습 상태" sub="사이트 숙련도(기초 학습)와 실전 정답률(실전형·모의고사)을 따로 봐요 — 숙련도만 높으면 '실전 미확인'">
+    <Card title="유형별 학습 상태" sub="실전 숙련도 = 처음 보는 문제 + 실전 모의고사(2배). 유형을 알고 푼 연습 정답률만 높으면 '실전 미확인'">
       <div className="-mx-4 overflow-x-auto px-4">
-        <table className="w-full min-w-[640px] text-sm">
+        <table className="w-full min-w-[720px] text-sm">
           <thead className="text-left text-xs text-zinc-500">
             <tr>
               <th className="py-1 font-normal">유형</th>
               <th className="font-normal">상태</th>
-              <th className="font-normal">사이트 숙련도</th>
-              <th className="font-normal">최근 14일</th>
-              <th className="font-normal">실전 30일</th>
-              <th className="font-normal">힌트</th>
+              <th className="font-normal">실전 숙련도</th>
+              <th className="font-normal">처음 보는 문제</th>
+              <th className="font-normal">실전 모의고사</th>
+              <th className="font-normal">연습(유형 공개)</th>
               <th className="font-normal">반복 오답</th>
               <th className="font-normal">다음 복습</th>
               <th className="text-right font-normal">배정 우선</th>
@@ -628,24 +629,30 @@ function SkillTable({ plan }: { plan: Plan }) {
           </thead>
           <tbody className="tabular-nums">
             {rows.map((s) => (
-              <tr key={s.skill} className="border-t border-zinc-100 dark:border-zinc-800">
-                <td className="py-1.5">{s.title}</td>
+              <tr key={s.skill} className="border-t border-zinc-100 align-top dark:border-zinc-800">
+                <td className="py-1.5">
+                  {s.title}
+                  {s.weak && s.reasons[0] && <div className="text-[11px] text-red-600 dark:text-red-400">{s.reasons[0]}</div>}
+                </td>
                 <td>
                   <Badge tone={tone(s.state) as 'bad'}>{SKILL_STATE_LABEL[s.state]}</Badge>
                 </td>
-                <td>{s.introduced ? `${Math.round(s.mastery * 100)}% · L${s.level}` : '-'}</td>
-                <td>{s.recentRate != null ? `${Math.round(s.recentRate * 100)}% (${s.recentN})` : '-'}</td>
-                <td>{s.practiceRate != null ? `${Math.round(s.practiceRate * 100)}% (${s.practiceN})` : '미측정'}</td>
-                <td>{s.hintRate != null ? `${Math.round(s.hintRate * 100)}%` : '-'}</td>
+                <td>{s.score != null ? `${s.score} · L${s.level}` : s.introduced ? `미측정 · L${s.level}` : '-'}</td>
+                <td>{r(s.fresh)}</td>
+                <td>{s.mock.n ? r(s.mock) : '미측정'}</td>
+                <td>{r(s.practice)}</td>
                 <td>{s.openWrong ? `${s.repeatWrong}/${s.openWrong}` : '-'}</td>
-                <td>{s.nextReview ? fmtMD(s.nextReview) : '-'}</td>
+                <td>{s.dueOn ? fmtMD(s.dueOn) : '-'}</td>
                 <td className="text-right font-semibold">{Math.round(s.priority * 100)}</td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
-      <p className="mt-2 text-[11px] text-zinc-500">실전에서 확인됨 = 최근 30일 실전 8문제 이상 · 정답률 85% 이상 · 힌트 20% 미만 · 반복 오답 없음. 확인된 유형은 간격 복습만, 취약·오답 많은 유형은 더 자주 배정돼요.</p>
+      <p className="mt-2 text-[11px] text-zinc-500">
+        실전에서 확인됨 = 실전 숙련도 80 이상 + (실전 모의고사 3문항 이상 80% 이상 또는 유형 숨긴 혼합 새 문제 6개 이상 85% 이상) + 반복 오답 없음. 실전 모의고사 정답률이 70% 아래면 연습 숙련도가 높아도 재학습으로
+        바뀌고, 그 뒤 새 실전형 문제 6개 이상(혼합 3개 이상)을 80% 넘게 맞혀야 풀려요.
+      </p>
     </Card>
   )
 }

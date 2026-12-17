@@ -11,6 +11,7 @@ import { fmtMD, todayKST, toKstDate } from '../lib/date'
 import { MOCK_SIZE, type MockBatch } from './content'
 import { buildMockPrompt, newMockState, remainingSec } from './mock'
 import { isMockState, type MockState, type StudySessionRow } from './types'
+import { mockHistory, roundTypeRates } from './model'
 
 const mmss = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 
@@ -32,11 +33,13 @@ export default function MockHome() {
         action={<Link to="/study" className="btn-ghost"><ArrowLeft size={16} />공부 탭</Link>}
       />
       <RoundsSection />
+      <MockHistoryCard />
+      <TypeRatesCard />
       <section className="card">
         <button className="flex w-full items-center justify-between gap-2 p-4 text-left" onClick={() => setLegacyOpen((v) => !v)}>
           <div>
             <div className="font-semibold">문법 문제 세트 (이전 방식)</div>
-            <div className="text-xs text-zinc-500">study_questions 배치로 만든 문법 26문항 세트 {legacyCount}개 · 기존 응시 기록 포함</div>
+            <div className="text-xs text-zinc-500">study_questions 배치로 만든 문법 26문항 세트 {legacyCount}개 · 응시 기록은 위 '응시 기록'에 함께 표시</div>
           </div>
           {legacyOpen ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
         </button>
@@ -92,7 +95,6 @@ function RoundsSection() {
   if (!st.mockReady) return <SetupCard />
   const infos = st.rounds
   const open = st.mockAttempts.filter((a) => a.status === 'in_progress')
-  const done = st.mockAttempts.filter((a) => a.status === 'submitted').sort((a, b) => (a.submitted_at ?? '').localeCompare(b.submitted_at ?? ''))
   const prompt = buildRoundPrompt(st.mockRounds)
 
   async function start(info: RoundInfo, mode: RMode) {
@@ -198,57 +200,6 @@ function RoundsSection() {
         {showPrompt && <pre className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap rounded-lg bg-zinc-100 p-3 text-[12px] dark:bg-zinc-800">{prompt}</pre>}
       </Card>
 
-      <Card title="응시 기록" sub="영역 점수 = 정답 수 ÷ 문항 수 × 100 · 평균은 응시한 영역만">
-        {done.length === 0 ? (
-          <p className="text-sm text-zinc-500">아직 응시 기록이 없어요.</p>
-        ) : (
-          <>
-            {done.length >= 2 && (
-              <LineSeries
-                data={done.map((a, i) => ({ n: `${i + 1}회`, total: a.total_score, grammar: a.grammar_score, reading: a.reading_score }))}
-                x="n"
-                height={190}
-                yDomain={[0, 100]}
-                series={[
-                  { key: 'grammar', label: '문법', color: 'var(--c-1)' },
-                  { key: 'reading', label: '독해', color: 'var(--c-2)' },
-                  { key: 'total', label: '평균', color: 'var(--c-4)', dashed: true },
-                ]}
-                valueFormat={(v) => `${v}점`}
-              />
-            )}
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[460px] text-sm">
-                <thead>
-                  <tr className="text-left text-xs text-zinc-500">
-                    <th className="py-1.5 font-medium">날짜</th>
-                    <th className="py-1.5 font-medium">회차 · 범위</th>
-                    <th className="py-1.5 text-right font-medium">문법</th>
-                    <th className="py-1.5 text-right font-medium">독해</th>
-                    <th className="py-1.5 text-right font-medium">평균</th>
-                    <th className="py-1.5 text-right font-medium">시간</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
-                  {[...done].reverse().map((a) => (
-                    <tr key={a.id} className="cursor-pointer hover:bg-zinc-50 dark:hover:bg-zinc-800/40" onClick={() => nav(`/study/exam/${a.id}`)}>
-                      <td className="py-2 text-xs text-zinc-500">{fmtMD(toKstDate(a.submitted_at!) ?? a.study_date)}</td>
-                      <td className="py-2">
-                        <Link to={`/study/exam/${a.id}`} className="hover:underline">{a.round_title ?? a.round_key}</Link>
-                        <span className="ml-1 text-xs text-zinc-500">{MODE_LABEL[a.mode]}{a.auto_submitted ? ' · 시간 종료' : ''}</span>
-                      </td>
-                      <td className="py-2 text-right tabular-nums">{a.grammar_score != null ? <>{a.grammar_score}<span className="text-xs text-zinc-500"> ({a.grammar_correct}/{a.grammar_total})</span></> : '–'}</td>
-                      <td className="py-2 text-right tabular-nums">{a.reading_score != null ? <>{a.reading_score}<span className="text-xs text-zinc-500"> ({a.reading_correct}/{a.reading_total})</span></> : '–'}</td>
-                      <td className="py-2 text-right font-semibold tabular-nums">{a.total_score ?? '–'}</td>
-                      <td className="py-2 text-right text-xs tabular-nums text-zinc-500">{mmss2(a.used_seconds ?? 0)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </>
-        )}
-      </Card>
     </>
   )
 }
@@ -360,36 +311,122 @@ function LegacyGrammarMocks() {
         <p className="mt-2 text-[11px] text-zinc-500">응시 전인 모의고사 문제는 오늘의 공부·유형 학습에 섞이지 않아요. 한 번 응시하면 복습용으로 일반 학습에도 쓰여요.</p>
       </Card>
 
-      <Card title="응시 기록" sub="문법 환산 점수 = 정답 수 ÷ 문항 수 × 100">
-        {done.length === 0 ? (
-          <p className="text-sm text-zinc-500">아직 응시 기록이 없어요.</p>
-        ) : (
-          <>
-            {done.length >= 2 && (
-              <LineSeries
-                data={done.map((m, i) => ({ n: `${i + 1}회`, score: m.state.result!.score }))}
-                x="n"
-                height={180}
-                yDomain={[0, 100]}
-                series={[{ key: 'score', label: '환산 점수', color: 'var(--c-4)' }]}
-                valueFormat={(v) => `${v}점`}
-              />
-            )}
-            <ul className="divide-y divide-zinc-100 dark:divide-zinc-800">
-              {[...done].reverse().map((m) => (
-                <li key={m.id}>
-                  <Link to={`/study/mock/${m.id}`} className="flex items-center gap-3 py-2.5 hover:bg-zinc-50 dark:hover:bg-zinc-800/40">
-                    <span className="w-14 text-xs text-zinc-500">{fmtMD(m.study_date)}</span>
-                    <span className="min-w-0 flex-1 truncate text-sm">{m.state.batch}</span>
-                    <span className="text-xs tabular-nums text-zinc-500">{m.state.result!.correct}/{m.state.result!.total}</span>
-                    <span className="w-12 text-right font-semibold tabular-nums">{m.state.result!.score}점</span>
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          </>
-        )}
-      </Card>
     </div>
+  )
+}
+
+// ───────────────────────── 응시 기록 (회차 모의고사 + 이전 방식 + 교재·기출 입력) ─────────────────────────
+function MockHistoryCard() {
+  const st = useStudy()
+  const nav = useNavigate()
+  const rows = useMemo(() => mockHistory(st.mockAttempts, st.sessions, st.records), [st.mockAttempts, st.sessions, st.records])
+  const dayN = new Map<string, number>()
+  const data = rows.map((r) => {
+    const n = (dayN.get(r.date) ?? 0) + 1
+    dayN.set(r.date, n)
+    return { x: `${fmtMD(r.date)}${n > 1 ? `(${n})` : ''}`, grammar: r.grammar?.score ?? null, reading: r.reading?.score ?? null, listening: r.listening?.score ?? null }
+  })
+  const hasL = rows.some((r) => r.listening)
+  const cell = (x: { correct: number; total: number; score: number } | null) => (x ? `${x.correct}/${x.total}` : '–')
+  const SRC: Record<string, string> = { round: '회차', legacy: '이전 방식', external: '교재·기출' }
+  return (
+    <Card title="응시 기록 (전체)" sub="회차 모의고사 · 이전 방식 문법 세트 · 교재·기출 입력을 한곳에 · 영역 점수 = 정답 수 ÷ 문항 수 × 100">
+      {rows.length === 0 ? (
+        <p className="text-sm text-zinc-500">아직 응시 기록이 없어요.</p>
+      ) : (
+        <>
+          {data.length >= 2 && (
+            <LineSeries
+              data={data}
+              x="x"
+              height={200}
+              yDomain={[0, 100]}
+              series={[
+                { key: 'grammar', label: '문법', color: 'var(--c-strength)' },
+                { key: 'reading', label: '독해', color: 'var(--c-run)' },
+                ...(hasL ? [{ key: 'listening', label: '청취', color: 'var(--c-4)' }] : []),
+              ]}
+              valueFormat={(v) => `${v}점`}
+            />
+          )}
+          <p className="mt-1 text-[11px] text-zinc-500">영역마다 따로 선을 그려요 (문법만 본 날과 전체를 본 날의 점수를 섞지 않음). 같은 날 여러 번 보면 (2), (3)…</p>
+          <ul className="mt-2 divide-y divide-zinc-100 dark:divide-zinc-800">
+            {[...rows].reverse().map((r) => (
+              <li key={r.id}>
+                <button className={cx('w-full py-2.5 text-left', r.href ? 'hover:bg-zinc-50 dark:hover:bg-zinc-800/40' : 'cursor-default')} onClick={() => r.href && nav(r.href)}>
+                  <div className="flex items-baseline gap-2">
+                    <span className="w-11 shrink-0 text-xs tabular-nums text-zinc-500">{fmtMD(r.date)}</span>
+                    <span className="min-w-0 flex-1 truncate font-medium">{r.title}</span>
+                    <span className="shrink-0 text-[11px] text-zinc-500">
+                      {SRC[r.source]} · {r.modeLabel}
+                      {r.retake ? ' · 재응시' : ''}
+                    </span>
+                  </div>
+                  <div className="mt-1 flex flex-wrap gap-1.5 pl-[52px] text-xs tabular-nums">
+                    {(
+                      [
+                        ['문법', r.grammar],
+                        ['독해', r.reading],
+                        ['청취', r.listening],
+                      ] as const
+                    )
+                      .filter(([, x]) => x)
+                      .map(([label, x]) => (
+                        <span key={label} className="rounded-md bg-zinc-100 px-2 py-0.5 dark:bg-zinc-800">
+                          {label} <b>{x!.score}</b> <span className="text-zinc-500">({cell(x)})</span>
+                        </span>
+                      ))}
+                    {r.total != null && <span className="rounded-md bg-blue-50 px-2 py-0.5 text-blue-800 dark:bg-blue-950/50 dark:text-blue-200">전체 평균 <b>{r.total}</b></span>}
+                  </div>
+                </button>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-2 text-[11px] text-zinc-500">재응시는 같은 문제를 다시 푼 것이라 실전 숙련도에는 반영하지 않고 기록만 남겨요. 전체 평균은 전 영역을 함께 본 경우에만 표시해요.</p>
+        </>
+      )}
+    </Card>
+  )
+}
+
+/** 유형별 실전 정답률 — 문법은 개념별(회차 + 이전 방식 첫 응시), 독해는 문항 유형별 (최근 60일) */
+function TypeRatesCard() {
+  const st = useStudy()
+  const today = todayKST()
+  const grammar = st.model.list.filter((s) => s.mock.n > 0).sort((a, b) => (a.mock.rate ?? 0) - (b.mock.rate ?? 0))
+  const reading = useMemo(() => roundTypeRates(st.model.rounds, 'reading', today), [st.model.rounds, today])
+  if (!grammar.length && !reading.length) return null
+  const bar = (label: string, r: { n: number; correct: number; rate: number | null }, extra?: string) => (
+    <li key={label} className="text-sm">
+      <div className="flex items-center gap-2">
+        <span className="flex-1">{label}</span>
+        <span className="text-xs tabular-nums text-zinc-500">
+          {r.correct}/{r.n}
+        </span>
+        <span className={cx('w-11 text-right font-semibold tabular-nums', (r.rate ?? 0) < 0.7 && 'text-red-600 dark:text-red-400')}>{Math.round((r.rate ?? 0) * 100)}%</span>
+      </div>
+      <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800">
+        <div className="h-full rounded-full" style={{ width: `${Math.round((r.rate ?? 0) * 100)}%`, background: (r.rate ?? 0) < 0.7 ? 'var(--c-4)' : 'var(--c-run)' }} />
+      </div>
+      {extra && <div className="mt-0.5 text-[11px] text-zinc-500">{extra}</div>}
+    </li>
+  )
+  return (
+    <Card title="유형별 실전 정답률" sub="최근 60일 첫 응시 기준 · 70% 미만은 연습 숙련도와 상관없이 재학습 대상">
+      <div className="grid gap-4 sm:grid-cols-2">
+        {grammar.length > 0 && (
+          <div>
+            <div className="mb-2 text-xs font-semibold text-zinc-500">문법</div>
+            <ul className="space-y-2.5">{grammar.map((s) => bar(s.title, s.mock, s.practice.rate != null ? `연습(유형 공개) ${Math.round(s.practice.rate * 100)}% · 실전 숙련도 ${s.score ?? '미측정'}` : undefined))}</ul>
+          </div>
+        )}
+        {reading.length > 0 && (
+          <div>
+            <div className="mb-2 text-xs font-semibold text-zinc-500">독해</div>
+            <ul className="space-y-2.5">{reading.map((t) => bar(t.label, t.rate))}</ul>
+          </div>
+        )}
+      </div>
+    </Card>
   )
 }

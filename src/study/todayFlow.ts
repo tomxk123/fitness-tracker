@@ -1,9 +1,10 @@
 // 오늘의 학습: 계획 항목 → 실제 학습(세션·모의고사·교재 결과 입력·AI) 연결
 import { CARDS, CONCEPT_MAP, CURRICULUM, type MockBatch } from './content'
-import { skillKey, type ProgressMap } from './engine'
-import { openWrongQids, takenBatches, skillStats } from './planner'
+import { EXAM_PACE_MS, mixSequence, remedialBlocks, skillKey, type ProgressMap } from './engine'
+import { openWrongQids, takenBatches } from './planner'
 import type { PlanTask } from './goals'
-import type { Block, StudyAttempt, StudySessionRow } from './types'
+import type { Block, StudySessionRow } from './types'
+import type { StudyModel } from './model'
 import { modeMinutes, sectionTaken, type RMode, type RoundInfo } from './mockRound'
 
 const mk = (kind: Block['kind'], n: number, skills: string[] = [], cards: string[] = [], qids?: string[]): Block => ({ kind, skills, cards, remaining: n, total: n, ...(qids ? { qids } : {}) })
@@ -19,7 +20,7 @@ export type RunPlan =
 
 export interface FlowData {
   progress: ProgressMap
-  attempts: StudyAttempt[]
+  model: StudyModel
   sessions: StudySessionRow[]
   mockBatches: MockBatch[]
   today: string
@@ -46,8 +47,8 @@ export function runPlanFor(t: PlanTask, d: FlowData): RunPlan {
   switch (t.kind) {
     case 'review': {
       // 시간 제한 안에서 우선순위대로: 밀린 날 수 → 취약 → 우선순위 (유형 1개 ≈ 3분, 카드 1개 ≈ 30초)
-      const stats = new Map(skillStats(d.progress, d.attempts, d.today).map((s) => [s.skill, s]))
-      const due = (t.skills.length ? t.skills : introducedSkills(d.progress).filter((s) => (d.progress.get(skillKey(s))?.next_review_on ?? '9') <= d.today)).filter((s) => CONCEPT_MAP.has(s))
+      const stats = d.model.skills
+      const due = (t.skills.length ? t.skills : introducedSkills(d.progress).filter((s) => (stats.get(s)?.dueOn ?? '9') <= d.today)).filter((s) => CONCEPT_MAP.has(s))
       const cardsDue = [...d.progress.values()]
         .filter((p) => p.kind === 'card' && p.next_review_on && p.next_review_on <= d.today)
         .sort((a, b) => Number(b.weak) - Number(a.weak) || (a.next_review_on ?? '').localeCompare(b.next_review_on ?? ''))
@@ -56,9 +57,9 @@ export function runPlanFor(t: PlanTask, d: FlowData): RunPlan {
       const cardN = Math.min(cardsDue.length, Math.floor((minutes * 0.3) / 0.5))
       const skillN = Math.max(due.length ? 1 : 0, Math.min(due.length, Math.floor((minutes - cardN * 0.5) / 3)))
       const ordered = [...due].sort((a, b) => {
-        const pa = d.progress.get(skillKey(a))
-        const pb = d.progress.get(skillKey(b))
-        return (pa?.next_review_on ?? '').localeCompare(pb?.next_review_on ?? '') || Number(!!pb?.weak) - Number(!!pa?.weak) || (stats.get(b)?.priority ?? 0) - (stats.get(a)?.priority ?? 0)
+        const pa = stats.get(a)
+        const pb = stats.get(b)
+        return (pa?.dueOn ?? '').localeCompare(pb?.dueOn ?? '') || Number(!!pb?.weak) - Number(!!pa?.weak) || (pb?.priority ?? 0) - (pa?.priority ?? 0)
       })
       const skills = ordered.slice(0, skillN)
       const cards = cardsDue.slice(0, cardN)
@@ -68,9 +69,9 @@ export function runPlanFor(t: PlanTask, d: FlowData): RunPlan {
       if (!blocks.length) {
         // 복습할 게 없으면 배운 유형 혼합으로 같은 시간 공부
         const all = introducedSkills(d.progress)
-        notes.push('오늘 복습 대상이 없어 배운 유형 혼합 문제로 진행')
+        notes.push('오늘 복습 대상이 없어 배운 유형을 숨겨 섞은 문제로 진행')
         const n = Math.max(3, Math.round(minutes * 0.8))
-        return { type: 'session', blocks: all.length ? [mk('weak', n, all)] : [], planned: n, available: all.reduce((a, s) => a + poolSize(s), 0), shortage: 0, notes }
+        return { type: 'session', blocks: all.length ? [mk('mixed', n, mixSequence(all, n, (k) => stats.get(k)?.priority ?? 0.5))] : [], planned: n, available: all.reduce((a, s) => a + poolSize(s), 0), shortage: 0, notes }
       }
       return { type: 'session', blocks, planned: skills.length + cards.length, available: skills.length + cards.length, shortage: 0, notes }
     }
@@ -83,6 +84,18 @@ export function runPlanFor(t: PlanTask, d: FlowData): RunPlan {
       const shortage = Math.max(0, planned - available)
       if (shortage) notes.push(`${skills.map(title).join(', ')} 문제가 ${available}개뿐이라 ${shortage}문제 부족 — ChatGPT로 이 유형 문제를 추가하면 채워져요`)
       if (!skills.length || !n) return { type: 'manual', notes: ['출제할 문제가 없어요 — ChatGPT로 문제를 추가하세요'] }
+      // 실전에서 틀린 개념: 개념 다시 보기 → 같은 개념 새 실전형 → 다른 유형과 섞어 구별
+      const gap = t.kind === 'focus' && skills.length === 1 && (d.model.skills.get(skills[0])?.transferGap || (d.model.skills.get(skills[0])?.mock.n ?? 0) >= 3)
+      if (gap) {
+        const rb = remedialBlocks(d.model, skills[0])
+        const scale = n / Math.max(1, rb.reduce((a, b) => a + b.total, 0))
+        for (const b of rb) {
+          b.total = b.remaining = Math.max(2, Math.round(b.total * scale))
+          if (b.kind === 'mixed') b.skills = mixSequence([skills[0], ...introducedSkills(d.progress).filter((k) => k !== skills[0])], b.total, (k) => (k === skills[0] ? 2 : 0.3))
+        }
+        notes.push('실전에서 틀린 유형이라 개념 확인 후 다른 유형과 섞어 구별 연습')
+        return { type: 'session', blocks: rb, planned, available, shortage, notes }
+      }
       return { type: 'session', blocks: [t.kind === 'learn' ? { ...mk('learn', n, skills), concept: true } : mk('weak', n, skills)], planned, available, shortage, notes }
     }
     case 'mixed_review': {
@@ -91,14 +104,16 @@ export function runPlanFor(t: PlanTask, d: FlowData): RunPlan {
       if (!skills.length) return { type: 'manual', notes: ['아직 배운 유형이 없어요'] }
       if (skills.length < 9) notes.push(`배운 유형 ${skills.length}개로 혼합 (9개 중 ${9 - skills.length}개는 아직 안 배움)`)
       const available = skills.reduce((a, s) => a + poolSize(s), 0)
-      return { type: 'session', blocks: [mk('weak', Math.min(planned, available), skills)], planned, available, shortage: Math.max(0, planned - available), notes }
+      const n = Math.min(planned, available)
+      // 유형을 숨기고 섞음 — 실전에서 틀린·우선순위 높은 유형이 더 자주 나옴
+      return { type: 'session', blocks: [mk('mixed', n, mixSequence(skills, n, (k) => d.model.skills.get(k)?.priority ?? 0.5))], planned, available, shortage: Math.max(0, planned - available), notes }
     }
     case 'wrong': {
       const planned = t.planned_count ?? 8
-      const q = openWrongQids(d.attempts, planned)
+      const q = openWrongQids(d.model, planned)
       if (q.length < planned) notes.push(q.length ? `아직 못 맞힌 오답이 ${q.length}개라 ${planned - q.length}개 부족` : '다시 풀 오답이 없어요')
       if (!q.length) {
-        const weak = skillStats(d.progress, d.attempts, d.today).filter((s) => s.introduced).sort((a, b) => b.priority - a.priority).slice(0, 2).map((s) => s.skill)
+        const weak = d.model.list.filter((s) => s.introduced).sort((a, b) => b.priority - a.priority).slice(0, 2).map((s) => s.skill)
         if (!weak.length) return { type: 'manual', notes }
         notes.push(`대신 취약 유형(${weak.map(title).join(', ')}) 문제로 진행`)
         return { type: 'session', blocks: [mk('weak', planned, weak)], planned, available: weak.reduce((a, s) => a + poolSize(s), 0), shortage: 0, notes }
@@ -113,8 +128,9 @@ export function runPlanFor(t: PlanTask, d: FlowData): RunPlan {
       const planned = t.planned_count ?? 26
       const available = l4Pool()
       if (available < planned) notes.push(`실전형(레벨 4) 문제가 ${available}개뿐이라 ${planned - available}문제 부족 — 새 모의고사 요청문으로 추가하세요`)
-      notes.push('새 모의고사 회차가 없어 실전형 혼합 문제로 진행')
-      return { type: 'session', blocks: [mk('practice', Math.min(planned, available), CURRICULUM.map((c) => c.key))], planned, available, shortage: Math.max(0, planned - available), notes }
+      notes.push('새 모의고사 회차가 없어 실전형 혼합 문제를 문제당 45초 제한으로 진행')
+      const n = Math.min(planned, available)
+      return { type: 'session', blocks: [{ ...mk('practice', n, mixSequence(CURRICULUM.map((c) => c.key), n, (k) => d.model.skills.get(k)?.priority ?? 0.5)), timeLimitMs: EXAM_PACE_MS }], planned, available, shortage: Math.max(0, planned - available), notes }
     }
     case 'full_mock':
       return { type: 'external', sections: ['grammar', 'listening', 'reading'], withMock: untaken[0] ?? null, notes: ['청취·독해는 사이트에 문제가 없어 교재·기출로 풀고 세 영역 정답 수를 입력해야 완료돼요'] }

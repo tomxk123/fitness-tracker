@@ -1,137 +1,27 @@
 // 시험 목표 기반 적응형 학습 계획 — 실제 기록(study_progress · study_attempts · study_sessions · study_records · study_questions)만 사용
 import { addDays, diffDays, parseYMD, toKstDate } from '../lib/date'
-import { CURRICULUM, CONCEPT_MAP, QUESTION_MAP, type MockBatch } from './content'
+import { CONCEPT_MAP, QUESTION_MAP, type MockBatch } from './content'
 import { INTERVALS, skillKey, type ProgressMap } from './engine'
 import { isMockState, type MockState, type StudyAttempt, type StudyRecord, type StudySessionRow } from './types'
+import type { SkillModel, StudyModel } from './model'
+import type { MockAttempt } from './mockRound'
 import type { Area, DailyPlan, PhaseDef, PlanSettings, PlanTask, StudyExam, TaskDraft, TaskKind } from './goals'
 
-const pct = (x: number) => Math.round(x * 100)
 const title = (s: string) => CONCEPT_MAP.get(s)?.title ?? s
 
-// ───────────── 1. 유형별 분석 (사이트 숙련도 ≠ 실전 정답률) ─────────────
+// ───────────── 1. 유형별 분석 — study/model.ts (처음 보는 문제 + 실전 모의고사 기준) ─────────────
 
-export type SkillState = 'new' | 'weak' | 'learning' | 'site_high' | 'confirmed'
-export const SKILL_STATE_LABEL: Record<SkillState, string> = {
-  new: '미학습',
-  weak: '취약',
-  learning: '학습 중',
-  site_high: '숙련도 높음 · 실전 미확인',
-  confirmed: '실전에서 확인됨',
-}
+export { SKILL_STATE_LABEL, type SkillState } from './model'
+export type SkillStat = SkillModel
+export const skillStats = (m: StudyModel): SkillStat[] => m.list
 
-export interface SkillStat {
-  skill: string
-  title: string
-  state: SkillState
-  introduced: boolean
-  level: number
-  mastery: number // 사이트 숙련도 (기초 학습 가중 평균)
-  recentN: number // 최근 14일 기초 풀이
-  recentRate: number | null
-  practiceN: number // 최근 30일 실전(실전형·모의고사) 풀이
-  practiceRate: number | null
-  hintRate: number | null // 최근 14일 힌트 사용 비율
-  repeatWrong: number // 2번 이상 틀렸고 아직 못 맞힌 문제
-  openWrong: number
-  nextReview: string | null
-  reviewStage: number
-  priority: number // 0~1, 높을수록 많이 배정
-  reasons: string[]
-}
-
-// 오답노트 규칙 (마지막 풀이가 정답이면 해결)
-interface WrongNote {
-  questionId: string
-  skill: string
-  wrongCount: number
-  lastDate: string
-  resolved: boolean
-}
-export function wrongNotes(attempts: StudyAttempt[]): WrongNote[] {
-  const by = new Map<string, StudyAttempt[]>()
-  for (const a of attempts) {
-    if (a.mode === 'card' || !QUESTION_MAP.has(a.question_id)) continue
-    if (!by.has(a.question_id)) by.set(a.question_id, [])
-    by.get(a.question_id)!.push(a)
-  }
-  const out: WrongNote[] = []
-  for (const [qid, list] of by) {
-    const wrong = list.filter((x) => !x.correct)
-    if (!wrong.length) continue
-    const last = list[list.length - 1]
-    out.push({ questionId: qid, skill: last.skill_key, wrongCount: wrong.length, lastDate: last.study_date, resolved: last.correct })
-  }
-  return out
-}
-export const openWrongQids = (attempts: StudyAttempt[], n = 10) =>
-  wrongNotes(attempts)
-    .filter((w) => !w.resolved)
+/** 아직 못 맞힌 오답 중 사이트에서 다시 풀 수 있는 문제 (많이 틀린 순) */
+export const openWrongQids = (m: StudyModel, n = 10) =>
+  m.notes
+    .filter((w) => !w.resolved && QUESTION_MAP.has(w.questionId))
     .sort((a, b) => b.wrongCount - a.wrongCount || b.lastDate.localeCompare(a.lastDate))
     .slice(0, n)
     .map((w) => w.questionId)
-
-export function skillStats(progress: ProgressMap, attempts: StudyAttempt[], today: string): SkillStat[] {
-  const since14 = addDays(today, -13)
-  const since30 = addDays(today, -29)
-  const notes = wrongNotes(attempts)
-  return CURRICULUM.map((c) => {
-    const p = progress.get(skillKey(c.key))
-    const introduced = !!p && p.status !== 'new'
-    const mine = attempts.filter((a) => a.skill_key === c.key && a.mode !== 'card')
-    const recent = mine.filter((a) => a.study_date >= since14 && a.mode !== 'mock' && a.mode !== 'practice')
-    const practice = mine.filter((a) => a.study_date >= since30 && (a.mode === 'mock' || a.mode === 'practice'))
-    const hintBase = mine.filter((a) => a.study_date >= since14)
-    const recentRate = recent.length ? recent.filter((a) => a.correct).length / recent.length : null
-    const practiceRate = practice.length ? practice.filter((a) => a.correct).length / practice.length : null
-    const hintRate = hintBase.length ? hintBase.filter((a) => a.used_hint).length / hintBase.length : null
-    const open = notes.filter((n) => n.skill === c.key && !n.resolved)
-    const repeatWrong = open.filter((n) => n.wrongCount >= 2).length
-    const mastery = p ? Number(p.mastery) : 0
-    const level = p?.level ?? 1
-    const reasons: string[] = []
-    let state: SkillState
-    let priority: number
-    if (!introduced) {
-      state = 'new'
-      priority = 0.8
-      reasons.push('아직 배우지 않음')
-    } else {
-      const acc = recentRate ?? mastery
-      const prac = practiceRate ?? 0.5 // 실전 기록이 없으면 '모름' → 중간값
-      priority =
-        0.2 * (1 - mastery) + 0.2 * (1 - acc) + 0.25 * (1 - prac) + 0.12 * Math.min(1, repeatWrong / 3) + 0.08 * (hintRate ?? 0) + 0.1 * (p?.weak ? 1 : 0) + 0.05 * ((4 - Math.min(4, level)) / 3)
-      // 숙련도만 높다고 '완료'로 보지 않음: 실전 8문제 이상·정답률 85% 이상·힌트 적게·반복 오답 없음이어야 확인됨
-      const confirmed = practice.length >= 8 && (practiceRate ?? 0) >= 0.85 && (hintRate ?? 0) < 0.2 && repeatWrong === 0
-      const weak = !!p?.weak || (recentRate != null && recent.length >= 4 && recentRate < 0.6) || (practiceRate != null && practice.length >= 4 && practiceRate < 0.6) || repeatWrong >= 2
-      state = weak ? 'weak' : confirmed ? 'confirmed' : mastery >= 0.8 ? 'site_high' : 'learning'
-      if (p?.weak) reasons.push('취약 표시')
-      if (recentRate != null && recentRate < 0.7) reasons.push(`최근 정답률 ${pct(recentRate)}%`)
-      if (practiceRate != null && practiceRate < 0.8) reasons.push(`실전 정답률 ${pct(practiceRate)}%`)
-      if (practiceRate == null) reasons.push('실전 기록 없음')
-      if (repeatWrong) reasons.push(`반복 오답 ${repeatWrong}문제`)
-      if (hintRate != null && hintRate >= 0.3) reasons.push(`힌트 사용 ${pct(hintRate)}%`)
-    }
-    return {
-      skill: c.key,
-      title: c.title,
-      state,
-      introduced,
-      level,
-      mastery,
-      recentN: recent.length,
-      recentRate,
-      practiceN: practice.length,
-      practiceRate,
-      hintRate,
-      repeatWrong,
-      openWrong: open.length,
-      nextReview: p?.next_review_on ?? null,
-      reviewStage: p?.review_stage ?? 0,
-      priority: Math.round(priority * 1000) / 1000,
-      reasons,
-    }
-  })
-}
 
 // ───────────── 2. 영역별 실력 (문법·청취·독해) ─────────────
 
@@ -161,12 +51,20 @@ export interface Readiness {
 const REC_CATS: Record<Section, string[]> = { grammar: ['mock_grammar', 'practice_grammar'], listening: ['mock_listening', 'practice_listening'], reading: ['mock_reading', 'practice_reading'] }
 const MIN_MEASURE: Record<Section, number> = { grammar: 20, listening: 10, reading: 10 } // 풀이 수가 이보다 적으면 '측정 부족'
 
-export function readiness(sessions: StudySessionRow[], records: StudyRecord[]): Readiness {
-  const valid = records.filter((r) => r.attempts != null && r.attempts > 0 && r.correct != null)
+export function readiness(sessions: StudySessionRow[], records: StudyRecord[], mockAttempts: MockAttempt[] = []): Readiness {
+  // 회차 모의고사는 응시 기록에서 바로 읽고, 제출할 때 함께 남긴 study_records(mock_attempt:id)는 중복이라 제외
+  const roundIds = new Set(mockAttempts.filter((a) => a.status === 'submitted').map((a) => a.id))
+  const valid = records.filter((r) => r.attempts != null && r.attempts > 0 && r.correct != null && !roundIds.has((r.notes ?? '').replace(/^mock_attempt:/, '')))
   const area = (s: Section): AreaInfo => {
     const items = valid
       .filter((r) => REC_CATS[s].includes(r.category))
       .map((r) => ({ date: r.recorded_on, correct: r.correct!, total: r.attempts!, score: Math.round((r.correct! / r.attempts!) * 100), source: r.label ?? r.category }))
+    for (const a of mockAttempts) {
+      if (a.status !== 'submitted') continue
+      const c = s === 'grammar' ? a.grammar_correct : s === 'reading' ? a.reading_correct : null
+      const t = s === 'grammar' ? a.grammar_total : s === 'reading' ? a.reading_total : null
+      if (t && c != null) items.push({ date: toKstDate(a.submitted_at) ?? a.study_date, correct: c, total: t, score: Math.round((c / t) * 100), source: a.round_title ?? a.round_key })
+    }
     if (s === 'grammar') {
       for (const x of sessions) {
         if (!isMockState(x.state)) continue
@@ -238,6 +136,8 @@ export interface PlanData {
   sessions: StudySessionRow[]
   records: StudyRecord[]
   mockBatches: MockBatch[]
+  model: StudyModel
+  mockAttempts?: MockAttempt[]
 }
 
 export interface GenDay {
@@ -290,8 +190,8 @@ export function generateDays(d: PlanData, from: string, keep: Map<string, KeepIn
   const { exam, today } = d
   if (exam.exam_date < from) return []
   const phases = phasesOf(exam, d.settings, today)
-  const stats = skillStats(d.progress, d.attempts, today)
-  const ready = readiness(d.sessions, d.records)
+  const stats = skillStats(d.model)
+  const ready = readiness(d.sessions, d.records, d.mockAttempts)
   const byKey = new Map(stats.map((s) => [s.skill, s]))
   const gtelp = exam.exam_type === 'gtelp'
   const total = diffDays(exam.exam_date, from)
@@ -307,7 +207,9 @@ export function generateDays(d: PlanData, from: string, keep: Map<string, KeepIn
   // 새 유형은 실전 모의고사 단계 전까지 모두 배우도록 하루 배정량 계산
   const learnDays = Math.max(1, phases.filter((p) => p.key === 'foundation' || p.key === 'practice' || p.key === 'general').reduce((n, p) => n + Math.max(0, diffDays(p.to < exam.exam_date ? p.to : addDays(exam.exam_date, -1), p.from > from ? p.from : from) + 1), 0))
   const learnPerDay = Math.max(1, Math.ceil(fresh.length / learnDays))
-  const openWrong = wrongNotes(d.attempts).filter((w) => !w.resolved).length
+  const openWrong = d.model.notes.filter((w) => !w.resolved && QUESTION_MAP.has(w.questionId)).length
+  // 실전에서 틀린(유형 구별이 안 되는) 개념이 있으면 매일 유형 숨긴 혼합을 넣음
+  const gapSkills = stats.filter((s) => s.introduced && (s.transferGap || (s.weak && s.mock.n >= 3))).map((s) => s.skill)
   const needDiag = { listening: !ready.listening.measured, reading: !ready.reading.measured }
   const batches = d.mockBatches.filter((b) => !takenBatches(d.sessions).has(b.batch)).map((b) => b.batch)
   let batchIdx = 0
@@ -315,8 +217,8 @@ export function generateDays(d: PlanData, from: string, keep: Map<string, KeepIn
   // 복습 예정일 (현재 복습 단계에서 1·3·7·14일 간격으로 예측)
   const due = new Map<string, Set<string>>()
   for (const s of stats) {
-    if (!s.introduced || !s.nextReview) continue
-    let date = s.nextReview < from ? from : s.nextReview
+    if (!s.introduced || !s.dueOn) continue
+    let date = s.dueOn < from ? from : s.dueOn
     let stage = Math.max(1, s.reviewStage)
     while (date < exam.exam_date) {
       if (!due.has(date)) due.set(date, new Set())
@@ -398,7 +300,7 @@ export function generateDays(d: PlanData, from: string, keep: Map<string, KeepIn
     // 간격 복습
     // 복습 대상이 많으면 15분 안에서 밀린 순 → 취약 → 우선순위로 골라 담음 (유형 1개 ≈ 3분, 카드 2개 ≈ 1분)
     const allDue = [...(due.get(date) ?? [])].sort(
-      (a, b) => (byKey.get(a)?.nextReview ?? '').localeCompare(byKey.get(b)?.nextReview ?? '') || Number(byKey.get(b)?.state === 'weak') - Number(byKey.get(a)?.state === 'weak') || (byKey.get(b)?.priority ?? 0) - (byKey.get(a)?.priority ?? 0),
+      (a, b) => (byKey.get(a)?.dueOn ?? '').localeCompare(byKey.get(b)?.dueOn ?? '') || Number(byKey.get(b)?.state === 'weak') - Number(byKey.get(a)?.state === 'weak') || (byKey.get(b)?.priority ?? 0) - (byKey.get(a)?.priority ?? 0),
     )
     const cardsToday = date === today ? Math.min(cardsDueNow, 8) : 0
     const reviewCap = 15
@@ -436,7 +338,8 @@ export function generateDays(d: PlanData, from: string, keep: Map<string, KeepIn
         if (openWrong) push(T('wrong', 'grammar', '모의고사 오답 · 반복 오답', 15, { planned_count: Math.min(12, openWrong) }))
         if (wa === 'listening') push(T('listening', 'listening', '청취 취약 보완 (1회분 또는 파트별)', 30, { planned_count: 26, target_correct: ph.targets?.listening_correct ?? 8 }), true)
         else if (wa === 'reading') push(T('reading', 'reading', '독해 취약 보완 (1회분 또는 파트별)', 40, { planned_count: 28, target_correct: ph.targets?.reading_correct ?? 8 }), true)
-        for (const s of pickFocus(2, [])) focus(s, 15)
+        if (gapSkills.length) push(T('mixed_review', 'grammar', '유형 숨긴 혼합 (실전 오답 유형 구별)', 10, { planned_count: 8, note: `${gapSkills.map(title).join(', ')} 비중을 높여 섞음` }))
+        for (const s of pickFocus(2, gapSkills)) focus(s, 15)
         goal.push(wa ? `모의고사에서 가장 낮은 영역(${SECTION_LABEL[wa]}) 보완` : '모의고사 오답·취약 유형 보완')
       }
       mockDay++
@@ -457,8 +360,9 @@ export function generateDays(d: PlanData, from: string, keep: Map<string, KeepIn
         const s = fresh[freshIdx++]
         push(T('learn', 'grammar', `새 유형: ${title(s)} (실전 단계 전 마지막 기회)`, 20, { skills: [s], planned_count: 8 }))
       }
+      if (gapSkills.length) push(T('mixed_review', 'grammar', '유형 숨긴 혼합 (실전 오답 유형 구별)', 10, { planned_count: 8, note: `${gapSkills.map(title).join(', ')} 비중을 높여 섞음` }))
       if (openWrong) push(T('wrong', 'grammar', '반복 오답 집중', 10, { planned_count: Math.min(10, openWrong) }))
-      for (const s of pickFocus(budget >= 30 ? 2 : 1, [])) focus(s, 15)
+      for (const s of pickFocus(budget >= 30 ? 2 : 1, gapSkills)) focus(s, 15)
       goal.push(`문법 26문제 중 ${gTarget}개 이상`, `청취·독해 각 ${lTarget}개 이상`)
     } else {
       // 기초 보완·진단 (또는 단계 밖 일반 학습)
@@ -484,7 +388,7 @@ export function generateDays(d: PlanData, from: string, keep: Map<string, KeepIn
       const prefer = (ph.focus_skills ?? []).filter((s) => CONCEPT_MAP.has(s))
       const skills = pickFocus(budget >= 45 ? 2 : 1, prefer)
       for (const s of skills) focus(s, 15, prefer.includes(s) ? '전략 집중 유형' : undefined)
-      if (ph.mixed_review !== false) push(T('mixed_review', 'grammar', '문법 9개 유형 혼합 복습', 10, { planned_count: 9 }))
+      if (ph.mixed_review !== false || gapSkills.length) push(T('mixed_review', 'grammar', '유형 숨긴 혼합 (실전처럼 유형 구별)', gapSkills.length ? 15 : 10, { planned_count: gapSkills.length ? 12 : 9, note: gapSkills.length ? `실전에서 틀린 ${gapSkills.map(title).join(', ')} 비중을 높여 섞음` : null }))
       if (openWrong && i % 2 === 0) push(T('wrong', 'grammar', '반복 오답 다시 풀기', 10, { planned_count: Math.min(10, openWrong) }))
       goal.unshift(skills.length ? `${skills.map(title).join(' · ')} 보완` : '문법 유형 보완')
     }
@@ -538,10 +442,26 @@ export interface DayData {
   records: StudyRecord[]
   progress: ProgressMap
   aiByDate: Map<string, number>
+  mockAttempts?: MockAttempt[] // 회차 모의고사 (세션이 아니라 따로 저장됨)
+  extraSec?: Map<string, number> // 날짜별 세션 밖 공부 시간: 회차 모의고사 풀이 시간 + 교재·기출 결과 입력 시간
 }
 
 export const dayAttempts = (d: DayData, date: string) => d.attempts.filter((a) => a.study_date === date)
-export const daySeconds = (d: DayData, date: string) => d.sessions.filter((s) => s.study_date === date).reduce((a, s) => a + (s.active_seconds ?? 0), 0)
+/** 그날 실제 공부 시간 = 학습 세션(기존 문법 모의고사 포함) + 회차 모의고사 + 직접 입력한 교재·기출 시간 (겹치지 않게) */
+export const daySeconds = (d: DayData, date: string) => d.sessions.filter((s) => s.study_date === date).reduce((a, s) => a + (s.active_seconds ?? 0), 0) + (d.extraSec?.get(date) ?? 0)
+
+/** 세션 밖 공부 시간 (날짜별) — 회차 모의고사 풀이 시간 + 직접 완료 처리한 항목에 입력한 시간 (세션·모의고사와 연결된 항목은 제외) */
+export function extraSecondsByDate(mockAttempts: MockAttempt[], tasks: PlanTask[]): Map<string, number> {
+  const m = new Map<string, number>()
+  const add = (d: string, s: number) => s > 0 && m.set(d, (m.get(d) ?? 0) + s)
+  for (const a of mockAttempts) if (a.status === 'submitted' && a.used_seconds) add(a.study_date, a.used_seconds)
+  for (const t of tasks) {
+    const r = t.result
+    if (t.status !== 'done' || !r?.seconds || r.session_id || r.attempt_id) continue
+    add(t.plan_date, r.seconds)
+  }
+  return m
+}
 
 const AREA_CATS: Record<string, string[]> = { listening: ['practice_listening', 'mock_listening'], reading: ['practice_reading', 'mock_reading'] }
 
@@ -591,6 +511,8 @@ export function evalTask(t: PlanTask, d: DayData): { p: number; detail: string }
         const r = (mock.state as MockState).result!
         return { p: 1, detail: `모의고사 ${r.correct}/${r.total}${t.target_correct ? ` (목표 ${t.target_correct})` : ''}` }
       }
+      const round = (d.mockAttempts ?? []).find((a) => a.status === 'submitted' && a.grammar_total && (toKstDate(a.submitted_at) ?? a.study_date) === date)
+      if (round) return { p: 1, detail: `${round.round_title ?? '모의고사'} 문법 ${round.grammar_correct}/${round.grammar_total}${t.target_correct ? ` (목표 ${t.target_correct})` : ''}` }
       const xs = qs.filter((a) => a.mode === 'practice')
       return { p: t.kind === 'mock' ? 0 : Math.min(1, xs.length / 21), detail: xs.length ? `실전형 ${xs.length}문제${rate(xs)}` : '' }
     }

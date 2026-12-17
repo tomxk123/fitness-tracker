@@ -1,16 +1,28 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom'
-import { ArrowRight, CheckCircle2, Lightbulb, X, XCircle, BookOpen, RotateCcw, TrendingUp, TrendingDown } from 'lucide-react'
+import { ArrowRight, CheckCircle2, Lightbulb, X, XCircle, BookOpen, RotateCcw, TrendingUp, TrendingDown, EyeOff, Scale } from 'lucide-react'
 import { addDays, fmtMD, todayKST } from '../lib/date'
 import { Badge, Progress, cx } from '../components/ui'
 import { CARDS, CARD_MAP, CONCEPT_MAP, LEVEL_LABEL, QUESTION_MAP, markAnswered } from './content'
-import { MODE_INFO, advance, analyze, applyAnswer, blankProgress, cardKey, getP, recordInSession, skillKey, skillScore, type AnswerEffect } from './engine'
+import { MODE_INFO, advance, analyze, applyAnswer, blankProgress, cardKey, getP, queueRemedy, recordInSession, skillKey, type AnswerEffect } from './engine'
+import { CAUSE_LABEL, CONFIDENCE_LABEL, WRONG_CAUSES, causeOf, remedyFor, type Confidence, type ErrorCause, type Evidence } from '../learn/core'
+import { afterAnswer } from './model'
+import { COMPARE, confusedWith } from './confusions'
+import { newId } from './attemptMeta'
 import { studyApi, useStudy } from './useStudy'
 import { useStartStudy } from './useStartStudy'
 import { isMockState, type SessionState, type Step, type StudyProgress, type StudySessionRow } from './types'
 
 const IDLE_MS = 90_000
-const MODE_BADGE: Record<string, string> = { learn: '개념 학습', review: '간격 복습', weak: '약점 보강', practice: '실전 혼합', mock: '모의고사', card: '암기 카드' }
+const MODE_BADGE: Record<string, string> = { learn: '개념 학습', review: '간격 복습', weak: '재학습', practice: '유형 숨긴 혼합', mock: '모의고사', card: '암기 카드' }
+const QUICK_KEY = 'study-quick-answer'
+const readQuick = () => {
+  try {
+    return localStorage.getItem(QUICK_KEY) === '1'
+  } catch {
+    return false
+  }
+}
 
 export default function StudySession() {
   const { id } = useParams()
@@ -33,6 +45,16 @@ function Runner({ row }: { row: StudySessionRow }) {
   const [state, setState] = useState<SessionState>(() => structuredClone(row.state as SessionState))
   const [hintShown, setHintShown] = useState(false)
   const [effect, setEffect] = useState<AnswerEffect | null>(null)
+  const [quick, setQuickState] = useState(readQuick)
+  const setQuick = (v: boolean) => {
+    setQuickState(v)
+    try {
+      localStorage.setItem(QUICK_KEY, v ? '1' : '0')
+    } catch {
+      /* 무시 */
+    }
+  }
+  const levelOf = (skill: string) => st.model.skills.get(skill)?.level ?? getP(st.progress, skillKey(skill), 'skill').level
   const active = useRef(row.active_seconds)
   const lastInput = useRef(Date.now())
   const qStart = useRef(Date.now())
@@ -62,7 +84,7 @@ function Runner({ row }: { row: StudySessionRow }) {
     window.scrollTo({ top: 0 })
     if (!state.current && !state.finished) {
       const s = structuredClone(state)
-      advance(s, st.progress)
+      advance(s, st.progress, levelOf)
       setState(s)
       persist(s)
     }
@@ -95,8 +117,10 @@ function Runner({ row }: { row: StudySessionRow }) {
 
   function next() {
     const s = structuredClone(state)
-    if (s.current && (s.current.t === 'concept' || s.current.t === 'recap')) s.doneSteps += 1
-    const n = advance(s, st.progress)
+    if (s.current && (s.current.t === 'concept' || s.current.t === 'recap' || s.current.t === 'compare')) s.doneSteps += 1
+    // 오답 원인별 보완 학습 예약 (학습자가 고른 원인 우선)
+    if (s.current?.t === 'q' && s.answeredStep) queueRemedy(s, s.current, s.answeredStep.cause ?? null, { needRecap: !!effect?.needRecap, confusedWith: s.answeredStep.confusedWith ?? null })
+    const n = advance(s, st.progress, levelOf)
     setHintShown(false)
     setEffect(null)
     qStart.current = Date.now()
@@ -108,10 +132,14 @@ function Runner({ row }: { row: StudySessionRow }) {
     window.scrollTo({ top: 0 })
   }
 
-  function answer(selected: string) {
+  /** selected = null: 시간 제한이 끝나 빈칸으로 제출 */
+  function answer(selected: string | null, confidence: Confidence | null = null) {
     if (!step || (step.t !== 'q' && step.t !== 'card') || state.answeredStep) return
+    if (selected == null && step.t !== 'q') return
     const s = structuredClone(state)
     const nowIso = new Date().toISOString()
+    const id = newId()
+    const timeMs = Date.now() - qStart.current
     const updates: StudyProgress[] = []
     let correct: boolean
     let eff: AnswerEffect | null
@@ -120,7 +148,21 @@ function Runner({ row }: { row: StudySessionRow }) {
       const q = QUESTION_MAP.get(step.qid)!
       correct = selected === q.answer
       const key = skillKey(step.skill)
-      eff = applyAnswer(getP(st.progress, key, 'skill'), { correct, usedHint: hintShown, mode: step.mode, firstReviewToday: step.mode === 'review' && !s.reviewed.includes(step.skill) }, today, nowIso)
+      const sm = st.model.skills.get(step.skill)
+      // 사이트 기록이 없어도 실전에서 확인된 유형은 모델의 레벨에서 시작
+      const prev = st.progress.has(key) ? getP(st.progress, key, 'skill') : { ...getP(st.progress, key, 'skill'), level: sm?.level ?? 1 }
+      const fresh = !st.model.answered.has(step.qid)
+      const confused = correct || selected == null ? null : confusedWith(step.skill, selected, q.answer)
+      const autoCause = causeOf({ correct, hint: hintShown, confidence, timeMs, timeLimitMs: step.timeLimitMs ?? null, confusedWith: confused, strongConcept: (sm?.score ?? 0) >= 80 || (sm?.fresh.rate ?? 0) >= 0.85 })
+      const ev: Evidence = { concept: step.skill, qid: step.qid, at: nowIso, date: today, correct, answered: selected != null, hint: hintShown, confidence, level: q.level, kind: fresh ? 'new' : 'repeat', mixed: step.mode === 'practice', timeMs, timeLimitMs: step.timeLimitMs ?? null, cause: autoCause, src: 'site', selected }
+      const aft = afterAnswer(st.model, step.skill, ev, prev.level)
+      const due = !!sm?.dueOn && sm.dueOn <= today
+      eff = applyAnswer(
+        prev,
+        { correct, usedHint: hintShown, mode: step.mode, firstReviewToday: due && !s.reviewed.includes(step.skill), confidence, fresh, check: aft.check, effLevel: aft.level, weak: aft.weak, score: aft.score, examDate: st.gtelpExamDate },
+        today,
+        nowIso,
+      )
       updates.push(eff.next)
       // 문제와 연결된 암기 카드: 틀리면 내일 다시 우선 복습
       if (q.card && CARD_MAP.has(q.card)) {
@@ -135,17 +177,20 @@ function Runner({ row }: { row: StudySessionRow }) {
         }
       }
       markAnswered(step.qid)
-      attempt = { session_id: row.id, study_date: today, subject: 'english', skill_key: step.skill, question_id: step.qid, card_key: q.card ?? null, mode: step.mode, level: q.level, choice_count: q.choices.length, selected, correct, used_hint: hintShown, time_ms: Date.now() - qStart.current }
+      attempt = { id, session_id: row.id, study_date: today, subject: 'english', skill_key: step.skill, question_id: step.qid, card_key: q.card ?? null, mode: step.mode, level: q.level, choice_count: q.choices.length, selected, correct, used_hint: hintShown, time_ms: timeMs, confidence, error_cause: autoCause, time_limit_ms: step.timeLimitMs ?? null }
+      s.answeredStep = { selected: selected ?? '', correct, usedHint: hintShown, confidence, cause: autoCause, autoCause, confusedWith: confused, attemptId: id }
     } else {
       const card = CARD_MAP.get(step.card)!
+      if (selected == null) return
       correct = selected === card.answer
       const key = cardKey(step.card)
-      eff = applyAnswer(getP(st.progress, key, 'card'), { correct, usedHint: false, mode: 'card', firstReviewToday: !s.reviewed.includes(key) }, today, nowIso)
+      const cp = getP(st.progress, key, 'card')
+      eff = applyAnswer(cp, { correct, usedHint: false, mode: 'card', firstReviewToday: !s.reviewed.includes(key) && (cp.next_review_on ?? '9999') <= today, confidence, examDate: st.gtelpExamDate }, today, nowIso)
       updates.push(eff.next)
-      attempt = { session_id: row.id, study_date: today, subject: 'english', skill_key: card.skill, question_id: key, card_key: step.card, mode: 'card' as const, level: 1, choice_count: 2, selected, correct, used_hint: false, time_ms: Date.now() - qStart.current }
+      attempt = { id, session_id: row.id, study_date: today, subject: 'english', skill_key: card.skill, question_id: key, card_key: step.card, mode: 'card' as const, level: 1, choice_count: 2, selected, correct, used_hint: false, time_ms: timeMs, confidence }
+      s.answeredStep = { selected, correct, usedHint: false, confidence, attemptId: id }
     }
-    recordInSession(s, step, correct, eff)
-    s.answeredStep = { selected, correct, usedHint: hintShown }
+    recordInSession(s, step, correct)
     answered.current += 1
     if (correct) correctN.current += 1
     st.setLocalProgress(updates)
@@ -155,6 +200,16 @@ function Runner({ row }: { row: StudySessionRow }) {
     persist(s)
     setEffect(eff)
     setState(s)
+  }
+
+  /** 오답 원인을 학습자가 직접 고침 → 보완 학습과 기록에 반영 */
+  function setCause(cause: ErrorCause) {
+    if (!state.answeredStep?.attemptId) return
+    const s = structuredClone(state)
+    s.answeredStep!.cause = cause
+    setState(s)
+    persist(s)
+    st.setAttemptMeta(state.answeredStep.attemptId, { error_cause: cause })
   }
 
   /** 오늘의 학습 항목 완료: 실제 정답률·공부 시간을 계획 항목에 저장 (남은 일정 재계산은 자동) */
@@ -198,10 +253,12 @@ function Runner({ row }: { row: StudySessionRow }) {
         <ConceptView skill={step.skill} onNext={next} />
       ) : step.t === 'recap' ? (
         <RecapView skill={step.skill} onNext={next} />
+      ) : step.t === 'compare' ? (
+        <CompareView skill={step.skill} other={step.other} onNext={next} />
       ) : step.t === 'q' ? (
-        <QuestionView step={step} state={state} hintShown={hintShown} onHint={() => setHintShown(true)} onAnswer={answer} onNext={next} effect={effect} />
+        <QuestionView key={`${step.qid}-${state.doneSteps}`} step={step} state={state} hintShown={hintShown} onHint={() => setHintShown(true)} onAnswer={answer} onNext={next} effect={effect} quick={quick} setQuick={setQuick} onCause={setCause} />
       ) : (
-        <CardView step={step} state={state} onAnswer={answer} onNext={next} />
+        <CardView step={step} state={state} onAnswer={(c) => answer(c, null)} onNext={next} />
       )}
     </div>
   )
@@ -293,20 +350,23 @@ function Sentence({ text, fill, ok }: { text: string; fill?: string; ok?: boolea
   )
 }
 
-function Choices({ order, answer, picked, onPick }: { order: string[]; answer: string; picked: string | null; onPick: (c: string) => void }) {
+function Choices({ order, answer, picked, pending, onPick }: { order: string[]; answer: string; picked: string | null; pending?: string | null; onPick: (c: string) => void }) {
   return (
     <div className="space-y-2">
       {order.map((c, i) => {
         const isAns = c === answer
         const isPicked = c === picked
+        const isPending = picked == null && c === pending
         return (
           <button
             key={c}
             disabled={picked != null}
             onClick={() => onPick(c)}
+            aria-pressed={isPending}
             className={cx(
               'flex w-full items-center gap-3 rounded-xl border-2 px-4 py-3.5 text-left text-[16px] transition-colors',
-              picked == null && 'border-zinc-200 bg-white hover:border-blue-400 active:bg-blue-50 dark:border-zinc-700 dark:bg-zinc-900',
+              picked == null && !isPending && 'border-zinc-200 bg-white hover:border-blue-400 active:bg-blue-50 dark:border-zinc-700 dark:bg-zinc-900',
+              isPending && 'border-blue-500 bg-blue-50 dark:bg-blue-950/40',
               picked != null && isAns && 'border-emerald-500 bg-emerald-50 dark:bg-emerald-950/40',
               picked != null && isPicked && !isAns && 'border-red-500 bg-red-50 dark:bg-red-950/40',
               picked != null && !isAns && !isPicked && 'border-zinc-200 opacity-60 dark:border-zinc-800',
@@ -323,6 +383,12 @@ function Choices({ order, answer, picked, onPick }: { order: string[]; answer: s
   )
 }
 
+const CONF_BTN: { c: Confidence; label: string; cls: string }[] = [
+  { c: 'sure', label: '확실해요', cls: 'btn-primary' },
+  { c: 'unsure', label: '헷갈려요', cls: 'btn-outline' },
+  { c: 'guess', label: '찍었어요', cls: 'btn-outline' },
+]
+
 function QuestionView({
   step,
   state,
@@ -331,27 +397,45 @@ function QuestionView({
   onAnswer,
   onNext,
   effect,
+  quick,
+  setQuick,
+  onCause,
 }: {
   step: Extract<Step, { t: 'q' }>
   state: SessionState
   hintShown: boolean
   onHint: () => void
-  onAnswer: (c: string) => void
+  onAnswer: (c: string | null, confidence: Confidence | null) => void
   onNext: () => void
   effect: AnswerEffect | null
+  quick: boolean
+  setQuick: (v: boolean) => void
+  onCause: (c: ErrorCause) => void
 }) {
   const q = QUESTION_MAP.get(step.qid)!
   const c = CONCEPT_MAP.get(step.skill)!
   const ans = state.answeredStep
+  const [pending, setPending] = useState<string | null>(null)
+  const hidden = !!step.hideType && !ans
+  const timed = !!step.timeLimitMs
+  const instant = quick || timed // 시간 제한 문제는 확신도를 묻지 않고 바로 채점
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-1.5">
-        <Badge tone="info">{MODE_BADGE[step.mode]}</Badge>
-        <Badge>{c.title}</Badge>
+        <Badge tone="info">{step.exam ? '실전형 세트' : MODE_BADGE[step.mode]}</Badge>
+        {hidden ? (
+          <Badge>
+            <EyeOff size={12} className="mr-1 inline" />
+            유형 숨김 — 어떤 문법인지 스스로 판단
+          </Badge>
+        ) : (
+          <Badge>{c.title}</Badge>
+        )}
         <Badge>{LEVEL_LABEL[q.level]}</Badge>
-        {q.source === 'gpt' && <Badge tone="warn">ChatGPT 생성</Badge>}
+        {step.why && <Badge tone="warn">보완 · {step.why}</Badge>}
       </div>
-      <Sentence text={q.text} fill={ans?.selected} ok={ans?.correct} />
+      {timed && !ans && <Countdown ms={step.timeLimitMs!} onEnd={() => onAnswer(null, null)} />}
+      <Sentence text={q.text} fill={ans ? ans.selected || '(시간 종료)' : undefined} ok={ans?.correct} />
       {ans && q.ko && <p className="text-sm text-zinc-500">{q.ko}</p>}
       {!ans && step.hintAllowed && (
         hintShown ? (
@@ -360,39 +444,161 @@ function QuestionView({
           </p>
         ) : (
           <button className="btn-ghost px-2 py-1 text-xs text-amber-700 dark:text-amber-400" onClick={onHint}>
-            <Lightbulb size={14} /> 힌트 보기 <span className="text-zinc-400">(사용하면 레벨업에 반영되지 않아요)</span>
+            <Lightbulb size={14} /> 힌트 보기 <span className="text-zinc-400">(사용하면 실력 근거로 세지 않아요)</span>
           </button>
         )
       )}
-      <Choices order={step.order} answer={q.answer} picked={ans?.selected ?? null} onPick={onAnswer} />
-      {ans && (
-        <Feedback correct={ans.correct} answer={q.answer} why={q.why} effect={effect} onNext={onNext} usedHint={ans.usedHint} />
+      <Choices order={step.order} answer={q.answer} picked={ans ? ans.selected : null} pending={pending} onPick={(x) => (instant ? onAnswer(x, null) : setPending(x))} />
+      {!ans && !instant && (
+        <div className="space-y-2">
+          <div className="text-xs text-zinc-500">{pending ? '이 답, 얼마나 확신해요? 누르면 채점돼요' : '답을 고른 뒤 확신 정도를 눌러 주세요'}</div>
+          <div className="grid grid-cols-3 gap-2">
+            {CONF_BTN.map((b) => (
+              <button key={b.c} className={cx(b.cls, 'py-3')} disabled={!pending} onClick={() => pending && onAnswer(pending, b.c)}>
+                {b.label}
+              </button>
+            ))}
+          </div>
+          <button className="text-[11px] text-zinc-400 underline" onClick={() => setQuick(true)}>
+            확신도 묻지 않고 바로 채점하기
+          </button>
+        </div>
       )}
+      {!ans && quick && !timed && (
+        <button className="text-[11px] text-zinc-400 underline" onClick={() => setQuick(false)}>
+          확신도 묻기 다시 켜기 (찍어서 맞힌 문제를 실력에서 빼려면 켜 두세요)
+        </button>
+      )}
+      {ans && <Feedback ans={ans} answer={q.answer} why={q.why} effect={effect} onNext={onNext} onCause={onCause} exam={!!step.exam} title={c.title} />}
     </div>
   )
 }
 
-function Feedback({ correct, answer, why, effect, onNext, usedHint }: { correct: boolean; answer: string; why: string; effect: AnswerEffect | null; onNext: () => void; usedHint: boolean }) {
+/** 문제당 제한 시간 (실전 타임어택) — 끝나면 빈칸으로 제출 */
+function Countdown({ ms, onEnd }: { ms: number; onEnd: () => void }) {
+  const [left, setLeft] = useState(ms)
+  const end = useRef(onEnd)
+  end.current = onEnd
+  useEffect(() => {
+    const t0 = performance.now()
+    const t = setInterval(() => {
+      const l = Math.max(0, ms - (performance.now() - t0))
+      setLeft(l)
+      if (l <= 0) {
+        clearInterval(t)
+        end.current()
+      }
+    }, 200)
+    return () => clearInterval(t)
+  }, [ms])
+  const sec = Math.ceil(left / 1000)
+  return (
+    <div className="space-y-1">
+      <div className="flex justify-between text-xs">
+        <span className="text-zinc-500">실전 속도 · 문제당 {Math.round(ms / 1000)}초</span>
+        <span className={cx('font-semibold tabular-nums', sec <= 10 ? 'text-red-600' : 'text-zinc-700 dark:text-zinc-300')}>{sec}초</span>
+      </div>
+      <Progress value={left / ms} color={sec <= 10 ? 'var(--c-4)' : 'var(--c-run)'} />
+    </div>
+  )
+}
+
+function Feedback({ ans, answer, why, effect, onNext, onCause, exam, title }: { ans: NonNullable<SessionState['answeredStep']>; answer: string; why: string; effect: AnswerEffect | null; onNext: () => void; onCause: (c: ErrorCause) => void; exam: boolean; title: string }) {
+  const correct = ans.correct
+  const cause = ans.cause ?? null
+  const rem = !exam && cause ? remedyFor(cause) : null
+  const head = correct ? (ans.usedHint ? '정답! (힌트 사용)' : ans.confidence === 'guess' ? '정답 — 하지만 찍었어요' : ans.confidence === 'unsure' ? '정답 — 헷갈렸어요' : '정답!') : ans.selected ? `오답 — 정답은 "${answer}"` : `시간 종료 — 정답은 "${answer}"`
   return (
     <div className={cx('space-y-3 rounded-xl border-2 p-4', correct ? 'border-emerald-200 bg-emerald-50 dark:border-emerald-900 dark:bg-emerald-950/30' : 'border-red-200 bg-red-50 dark:border-red-900 dark:bg-red-950/30')}>
       <div className="flex items-center gap-2 text-lg font-bold">
         {correct ? <CheckCircle2 className="text-emerald-600" /> : <XCircle className="text-red-600" />}
-        {correct ? (usedHint ? '정답! (힌트 사용)' : '정답!') : `오답 — 정답은 "${answer}"`}
+        {head}
       </div>
+      <div className="text-xs text-zinc-500">유형: {title}{ans.confidence ? ` · 확신도 ${CONFIDENCE_LABEL[ans.confidence]}` : ''}</div>
       <p className="text-[15px] leading-relaxed">{why}</p>
+      {!correct && (
+        <div className="space-y-1.5">
+          <div className="text-xs font-semibold text-zinc-600 dark:text-zinc-300">왜 틀렸나요? (자동으로 고른 원인을 바꿀 수 있어요)</div>
+          <div className="flex flex-wrap gap-1.5">
+            {WRONG_CAUSES.map((k) => (
+              <button key={k} onClick={() => onCause(k)} className={cx('rounded-full border px-2.5 py-1 text-xs', cause === k ? 'border-red-500 bg-red-100 font-semibold text-red-800 dark:bg-red-950 dark:text-red-200' : 'border-zinc-300 bg-white text-zinc-600 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300')}>
+                {CAUSE_LABEL[k]}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       {effect?.levelUp && (
         <p className="flex items-center gap-1.5 text-sm font-medium text-emerald-700 dark:text-emerald-400">
-          <TrendingUp size={16} /> 레벨 업! 이제 {LEVEL_LABEL[effect.next.level]} 문제로 올라가요.
+          <TrendingUp size={16} /> 처음 보는 문제를 꾸준히 맞혀서 레벨 업! 이제 {LEVEL_LABEL[effect.next.level]} 문제로 올라가요.
         </p>
       )}
       {effect?.levelDown && (
         <p className="flex items-center gap-1.5 text-sm font-medium text-amber-700 dark:text-amber-400">
-          <TrendingDown size={16} /> 연속으로 틀려서 난이도를 낮추고 개념을 다시 볼게요.
+          <TrendingDown size={16} /> 최근 새 문제 정답률이 절반 이하라 한 단계 낮추고 개념을 다시 볼게요.
         </p>
       )}
-      {!correct && !effect?.levelDown && <p className="text-sm text-zinc-600 dark:text-zinc-400">곧 더 쉬운 문제로 한 번 더 연습해요.</p>}
+      {rem && <p className="text-sm text-zinc-600 dark:text-zinc-400">다음: {rem.label}</p>}
+      {exam && !correct && <p className="text-sm text-zinc-600 dark:text-zinc-400">실전형 세트라 바로 보완하지 않고, 끝난 뒤 오답노트와 다음 계획에 반영해요.</p>}
+      {effect?.reviewDays != null && <p className="text-xs text-zinc-500">다음 복습: {effect.reviewDays === 0 ? '오늘' : `${effect.reviewDays}일 뒤`}</p>}
       <button className="btn-primary w-full py-3 text-base" onClick={onNext} autoFocus>
         다음 <ArrowRight size={18} />
+      </button>
+    </div>
+  )
+}
+
+function CompareView({ skill, other, onNext }: { skill: string; other: string | null; onNext: () => void }) {
+  const n = COMPARE[skill]
+  if (!n) {
+    return (
+      <button className="btn-primary w-full py-3 text-base" onClick={onNext}>
+        다음 <ArrowRight size={18} />
+      </button>
+    )
+  }
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center gap-2 text-xs text-violet-600 dark:text-violet-400">
+        <Scale size={15} /> 헷갈린 문법과 나란히 비교
+      </div>
+      <h1 className="text-xl font-bold">{n.title}</h1>
+      {other && <p className="text-sm text-zinc-500">방금 고른 답은 {CONCEPT_MAP.get(other)?.title} 쪽 형태였어요.</p>}
+      <div className="overflow-x-auto rounded-xl border border-zinc-200 dark:border-zinc-800">
+        <table className="w-full text-sm">
+          <thead className="bg-zinc-50 text-xs text-zinc-500 dark:bg-zinc-900">
+            <tr>
+              <th className="p-2 text-left"> </th>
+              <th className="p-2 text-left">{n.a}</th>
+              <th className="p-2 text-left">{n.b}</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
+            {n.rows.map((r) => (
+              <tr key={r.label}>
+                <td className="whitespace-nowrap p-2 text-xs font-semibold text-zinc-500">{r.label}</td>
+                <td className="p-2 align-top">{r.a}</td>
+                <td className="p-2 align-top">{r.b}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="flex gap-2 rounded-lg bg-violet-50 p-3 text-sm text-violet-900 dark:bg-violet-950/40 dark:text-violet-200">
+        <Lightbulb size={16} className="mt-0.5 shrink-0" />
+        {n.clue}
+      </p>
+      <div className="space-y-2">
+        {n.examples.map((e) => (
+          <div key={e.en} className="card p-3">
+            <div className="text-xs text-zinc-500">{e.tag}</div>
+            <div className="text-[16px] font-medium">{e.en}</div>
+            <div className="mt-0.5 text-sm text-zinc-500">{e.ko}</div>
+          </div>
+        ))}
+      </div>
+      <button className="btn-primary w-full py-3 text-base" onClick={onNext}>
+        구별할 수 있어요, 새 문제로 확인 <ArrowRight size={18} />
       </button>
     </div>
   )
@@ -482,7 +688,7 @@ function Summary({ state }: { state: SessionState }) {
   const graded = state.log
   const correct = graded.filter((l) => l.correct).length
   const skills = [...new Set(graded.map((l) => l.skill))].filter((s) => CONCEPT_MAP.has(s))
-  const tomorrow = useMemo(() => analyze(st.progress, addDays(todayKST(), 1)), [st.progress])
+  const tomorrow = useMemo(() => analyze(st.model, st.progress, addDays(todayKST(), 1)), [st.model, st.progress])
   return (
     <div className="space-y-4">
       <h1 className="text-2xl font-bold">수고했어요!</h1>
@@ -502,10 +708,11 @@ function Summary({ state }: { state: SessionState }) {
       </div>
       {skills.length > 0 && (
         <div className="card divide-y divide-zinc-100 dark:divide-zinc-800">
+          <div className="p-3 text-xs text-zinc-500">실전 숙련도 변화 — 처음 보는 문제와 실전 모의고사 결과로만 계산 (다시 푼 문제·찍은 정답은 제외)</div>
           {skills.map((s) => {
             const p = st.progress.get(skillKey(s))
             const b = state.before[s]
-            const after = skillScore(p)
+            const after = st.model.skills.get(s)?.score ?? null
             return (
               <div key={s} className="flex items-center gap-3 p-3 text-sm">
                 <div className="min-w-0 flex-1">
@@ -516,7 +723,7 @@ function Summary({ state }: { state: SessionState }) {
                   </div>
                 </div>
                 <div className="text-right tabular-nums">
-                  <span className="text-zinc-400">{b?.score ?? 0}</span> → <span className="font-semibold">{after}</span>
+                  <span className="text-zinc-400">{b && b.score >= 0 ? b.score : '미측정'}</span> → <span className="font-semibold">{after ?? '미측정'}</span>
                 </div>
               </div>
             )

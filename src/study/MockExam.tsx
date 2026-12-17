@@ -6,7 +6,6 @@ import { useStartStudy } from './useStartStudy'
 import { Badge, Card, Modal, Progress, cx } from '../components/ui'
 import { todayKST } from '../lib/date'
 import { CONCEPT_MAP, QUESTION_MAP } from './content'
-import { basicRate, skillKey } from './engine'
 import { gradeMock, mockAttempts, mockProgressUpdates, remainingSec, weakSkillsFrom } from './mock'
 import { isMockState, type MockState, type StudySessionRow } from './types'
 
@@ -265,14 +264,14 @@ function Result({ row }: { row: StudySessionRow & { state: MockState } }) {
           </div>
         </div>
         <p className="p-4 text-[12px] text-zinc-500">
-          환산 점수 = 정답 수 ÷ 문항 수 × 100. ChatGPT가 만든 실전형 문제 기준이라 실제 시험 예상 점수는 아니에요. 이 성적은 기초 학습 정답률과 별도로 '실전' 성적에만 반영돼요.
+          환산 점수 = 정답 수 ÷ 문항 수 × 100. ChatGPT가 만든 실전형 문제 기준이라 실제 시험 예상 점수는 아니에요. 이 결과는 유형별 실전 숙련도와 재학습 판정에 2배로 반영돼요.
         </p>
       </section>
 
       <Card title="유형별 정답률" sub="낮은 순">
         <ul className="space-y-2.5">
           {weak.map((w) => {
-            const br = basicRate(st.progress.get(skillKey(w.skill)))
+            const br = st.model.skills.get(w.skill)?.practice.rate ?? null
             return (
               <li key={w.skill} className="text-sm">
                 <div className="flex items-center gap-2">
@@ -282,7 +281,7 @@ function Result({ row }: { row: StudySessionRow & { state: MockState } }) {
                   <span className="w-11 text-right font-semibold tabular-nums">{Math.round(w.rate * 100)}%</span>
                 </div>
                 <Progress value={w.rate} className="mt-1" color={w.rate < 0.7 ? 'var(--c-4)' : 'var(--c-run)'} />
-                {br != null && <div className="mt-0.5 text-[11px] text-zinc-500">기초 학습 정답률 {Math.round(br * 100)}%</div>}
+                {br != null && <div className="mt-0.5 text-[11px] text-zinc-500">유형을 알고 푼 연습 정답률 {Math.round(br * 100)}%</div>}
               </li>
             )
           })}
@@ -295,14 +294,14 @@ function Result({ row }: { row: StudySessionRow & { state: MockState } }) {
         ) : (
           <div className="space-y-3 text-sm">
             {weakest.slice(0, 3).map((w) => {
-              const br = basicRate(st.progress.get(skillKey(w.skill)))
+              const br = st.model.skills.get(w.skill)?.practice.rate ?? null
               const gap = br != null && br - w.rate >= 0.25
               return (
                 <div key={w.skill} className="rounded-lg border border-zinc-200 p-3 dark:border-zinc-800">
                   <div className="font-semibold">{CONCEPT_MAP.get(w.skill)?.title} — {w.correct}/{w.total}</div>
                   <p className="mt-1 text-zinc-600 dark:text-zinc-400">
                     {gap
-                      ? `기초 문제(${Math.round(br! * 100)}%)는 잘 푸는데 실전형에서 떨어져요. 긴 지문 속에서 단서(시간 표현, if절, that절 등)를 찾는 연습이 필요해요.`
+                      ? `연습(${Math.round(br! * 100)}%)에서는 맞히는데 실전에서 떨어져요. 유형을 숨긴 혼합 문제로 '어떤 문법인지' 먼저 판단하는 연습이 필요해요 — 계획에 자동으로 배정돼요.`
                       : '개념부터 다시 다지는 게 좋아요. 유형 학습으로 개념 → 쉬운 문제 → 실전형 순서로 올라가 보세요.'}
                   </p>
                   <button className="btn-outline mt-2 px-2.5 py-1.5 text-xs" disabled={busy} onClick={() => startSkill(w.skill)}>이 유형 연습하기</button>

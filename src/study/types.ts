@@ -1,5 +1,7 @@
 // study_* 테이블 행 타입 (supabase/03_study_schema.sql)
 
+import type { Confidence, ErrorCause } from '../learn/core'
+
 export type StudyMode = 'daily' | 'm3' | 'm5' | 'm10' | 'm30' | 'm60' | 'retry' | 'gpt'
 export type AttemptMode = 'learn' | 'review' | 'weak' | 'practice' | 'mock' | 'card'
 export type ProgressStatus = 'new' | 'learning' | 'reviewing' | 'mastered'
@@ -68,6 +70,10 @@ export interface StudyAttempt {
   correct: boolean
   used_hint: boolean
   time_ms: number | null
+  // 13_study_coach.sql 이후 저장 (그 전에는 이 기기에만 보관했다가 열이 생기면 올림)
+  confidence?: Confidence | null
+  error_cause?: ErrorCause | null
+  time_limit_ms?: number | null
 }
 
 export interface StudyRecord {
@@ -84,7 +90,8 @@ export interface StudyRecord {
 
 /* 세션 진행 상태 (study_sessions.state 에 저장 → 이어하기) */
 
-export type BlockKind = 'cards' | 'review' | 'learn' | 'weak' | 'practice' | 'mock' | 'fresh'
+// mixed: 유형을 숨기고 여러 유형을 섞은 연습 (보완 학습 있음) · practice: 실전처럼 푸는 혼합 세트 (보완 학습·힌트 없음)
+export type BlockKind = 'cards' | 'review' | 'learn' | 'weak' | 'practice' | 'mock' | 'fresh' | 'mixed'
 
 export interface Block {
   kind: BlockKind
@@ -92,6 +99,7 @@ export interface Block {
   cards: string[]
   qids?: string[] // fresh: ChatGPT 문제 id
   concept?: boolean // learn: 개념 설명을 먼저 보여 줌
+  timeLimitMs?: number // practice: 문제당 제한 시간 (실전 타임어택 · Lv.5)
   remaining: number
   total: number
 }
@@ -99,19 +107,22 @@ export interface Block {
 export type Step =
   | { t: 'concept'; skill: string }
   | { t: 'recap'; skill: string }
-  | { t: 'q'; skill: string; qid: string; mode: AttemptMode; order: string[]; hintAllowed: boolean }
+  | { t: 'compare'; skill: string; other: string | null }
+  | { t: 'q'; skill: string; qid: string; mode: AttemptMode; order: string[]; hintAllowed: boolean; hideType?: boolean; exam?: boolean; why?: string; timeLimitMs?: number }
   | { t: 'card'; card: string; order: string[] }
 
 export interface SessionState {
   v: 1
   blocks: Block[]
   current: Step | null
-  answeredStep: { selected: string; correct: boolean; usedHint: boolean } | null
+  answeredStep: { selected: string; correct: boolean; usedHint: boolean; confidence?: Confidence | null; cause?: ErrorCause | null; autoCause?: ErrorCause | null; confusedWith?: string | null; attemptId?: string } | null
   totalSteps: number
   doneSteps: number
   shown: string[]
   conceptShown: string[]
-  retries: { skill: string; level: number; card?: string; mode: AttemptMode }[]
+  retries: { skill: string; level: number; card?: string; mode: AttemptMode; after?: number; why?: string; hideType?: boolean }[]
+  compareQueue?: { skill: string; other: string | null }[]
+  recapped?: string[] // 이번 세션에서 쉬운 재설명을 이미 본 개념
   retryCount: Record<string, number>
   recapQueue: string[]
   reviewed: string[]

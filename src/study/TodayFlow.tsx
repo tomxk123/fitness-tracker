@@ -47,7 +47,7 @@ export default function TodayFlow() {
 
   const tasks = useMemo(() => (todayPlan ? plan.tasksOf(todayPlan.id) : []), [todayPlan, plan])
   const { aiManual } = useSubjectPrefs()
-  const flowData = { progress: st.progress, attempts: st.attempts, sessions: st.sessions, mockBatches: st.extra?.mockBatches ?? [], today, rounds: st.rounds }
+  const flowData = { progress: st.progress, model: st.model, sessions: st.sessions, mockBatches: st.extra?.mockBatches ?? [], today, rounds: st.rounds }
   const doneOf = (t: PlanTask) => t.status === 'done' || (!EXTERNAL.includes(t.kind) && plan.evalOf(t).p >= 1)
   // AI 개발 공부를 '수동'으로 설정했으면 자동 순서에서 빼고 원할 때만 시작
   const current = tasks.find((t) => t.status === 'todo' && !doneOf(t) && !deferred.includes(t.id) && !(aiManual && t.kind === 'ai')) ?? null
@@ -139,6 +139,9 @@ export default function TodayFlow() {
   }
 
   function run(t: PlanTask, r: RunPlan) {
+    // 이 항목에서 시작해 아직 제출하지 않은 회차 모의고사가 있으면 그 시험으로 (다른 시험을 새로 열지 않음)
+    const openRound = linkedRound(t)
+    if (openRound) return nav(`/study/exam/${openRound.id}`)
     if (r.type === 'round') return startRound(t, r)
     if (r.type === 'session') {
       const open = linkedSession(t)

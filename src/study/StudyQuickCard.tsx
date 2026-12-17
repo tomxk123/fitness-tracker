@@ -14,7 +14,7 @@ export default function StudyQuickCard() {
   const { start, busy, active, resume } = useStartStudy()
   if (!st.ready || st.loading) return null
   const today = todayKST()
-  const plan = describePlan(buildPlan('daily', st.profile.daily_goal_minutes, st.progress, today))
+  const plan = describePlan(buildPlan('daily', st.profile.daily_goal_minutes, st.model, st.progress, today))
   const studied = gtelpDates(st.sessions, st.attempts, st.mockAttempts).has(today)
   const as = active?.state as SessionState | undefined
   return (

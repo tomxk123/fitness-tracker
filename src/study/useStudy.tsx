@@ -8,6 +8,9 @@ import type { ProgressMap } from './engine'
 import type { DailyPlan, PlanSettings, PlanTask, StudyExam } from './goals'
 import { registerExtraQuestions, setAnswered, setFreshGpt, type ExtraResult, type ExtraRow } from './content'
 import { roundInfos, type MockAttempt, type MockPassageLite, type MockQuestionLite, type MockRound, type RoundInfo } from './mockRound'
+import { buildModel, coachRows, type StudyModel } from './model'
+import { isOpenExam } from './goals'
+import { dropMeta, mergeMeta, pendingMeta, putMeta, type AttemptMeta } from './attemptMeta'
 
 const DEFAULT_PROFILE: Omit<StudyProfile, 'user_id'> = {
   exam_name: '2027 경찰공무원(순경) 공채',
@@ -33,7 +36,7 @@ interface StudyCtx {
   mockRounds: MockRound[]
   mockQuestions: MockQuestionLite[] // 목록·등록 현황용 (본문·정답 제외)
   mockPassages: MockPassageLite[]
-  mockAttempts: MockAttempt[] // 응시 기록 (result 제외)
+  mockAttempts: MockAttempt[] // 응시 기록 (채점 결과 포함)
   rounds: RoundInfo[] // 회차별 등록 현황 + 응시 기록
   setLocalMockAttempt: (a: MockAttempt) => void
   exams: StudyExam[]
@@ -55,6 +58,12 @@ interface StudyCtx {
   writeError: string | null
   retryWrites: () => void
   saveProfile: (p: Partial<StudyProfile>) => Promise<void>
+  /** 개념별 실전 숙련도·재학습·복습일 (사이트 풀이 + 회차 모의고사 + 기존 문법 모의고사) */
+  model: StudyModel
+  gtelpExamDate: string | null
+  coachCols: boolean // 13_study_coach.sql 의 확신도·원인 열이 있는지
+  /** 답한 뒤 확신도·오답 원인을 고쳐 저장 */
+  setAttemptMeta: (id: string, meta: AttemptMeta) => void
 }
 
 const Ctx = createContext<StudyCtx | null>(null)
@@ -63,7 +72,17 @@ const num = (v: unknown) => (v == null ? null : Number(v))
 export const normExam = (g: StudyExam): StudyExam => ({ ...g, target_score: num(g.target_score), stretch_score: num(g.stretch_score), max_score: Number(g.max_score), result_score: num(g.result_score), result_sections: g.result_sections ?? {} })
 
 /** 실전 모의고사 (회차·문항 목록·응시 기록) — 10 SQL 실행 전이면 null */
-const ATTEMPT_COLS = 'id,round_key,round_title,mode,status,study_date,started_at,duration_sec,answers,flagged,current_key,submitted_at,auto_submitted,used_seconds,grammar_correct,grammar_total,grammar_score,reading_correct,reading_total,reading_score,total_score,plan_task_id,created_at,updated_at'
+const ATTEMPT_COLS = 'id,round_key,round_title,mode,status,study_date,started_at,duration_sec,answers,flagged,current_key,submitted_at,auto_submitted,used_seconds,grammar_correct,grammar_total,grammar_score,reading_correct,reading_total,reading_score,total_score,result,plan_task_id,created_at,updated_at'
+
+/** 확신도·오답 원인 열 (13_study_coach.sql) — 없으면 이 기기에 보관 */
+let coachColsAvailable = false
+const COACH_FIELDS = ['confidence', 'error_cause', 'time_limit_ms'] as const
+function forDb(a: StudyAttempt): StudyAttempt {
+  if (coachColsAvailable) return a
+  const { confidence, error_cause, time_limit_ms, ...rest } = a
+  if (a.id && (confidence || error_cause || time_limit_ms)) putMeta(a.id, { confidence, error_cause, time_limit_ms })
+  return rest
+}
 async function loadMockData(): Promise<{ rounds: MockRound[]; questions: MockQuestionLite[]; passages: MockPassageLite[]; attempts: MockAttempt[] } | null> {
   const [r, q, p, a] = await Promise.all([
     supabase.from('mock_rounds').select('*').order('round_no', { ascending: true }),
@@ -83,7 +102,7 @@ async function loadMockData(): Promise<{ rounds: MockRound[]; questions: MockQue
     questions.push(...b.questions.map(({ id, round_key, section, number, passage_no, qtype }) => ({ id, round_key, section, number, passage_no, qtype })))
     passages.push(...b.passages.map(({ round_key, passage_no, title }) => ({ round_key, passage_no, title })))
   }
-  return { rounds, questions, passages, attempts: (a.data as unknown as MockAttempt[]).map((x) => ({ ...x, result: null })) }
+  return { rounds, questions, passages, attempts: a.data as unknown as MockAttempt[] }
 }
 
 /** 시험 목표·계획 (최근 60일~) — 07 SQL 실행 전이면 null */
@@ -129,6 +148,10 @@ export function StudyProvider({ children }: { children: ReactNode }) {
   const [recalcSignal, setRecalcSignal] = useState(0)
   const [pendingWrites, setPending] = useState(0)
   const [writeError, setWriteError] = useState<string | null>(null)
+  const [coachCols, setCoachCols] = useState(false)
+  const [coachTable, setCoachTable] = useState(false)
+  const lastCoach = useRef('')
+  const enqueueRef = useRef<((label: string, fn: () => Promise<unknown>) => void) | null>(null)
   const queue = useRef<{ label: string; fn: () => Promise<unknown> }[]>([])
   const running = useRef(false)
   const writingRef = useRef(0)
@@ -144,7 +167,7 @@ export function StudyProvider({ children }: { children: ReactNode }) {
       }
       setReady(true)
       const since = addDays(todayKST(), -120) // 한국 날짜 기준
-      const [prof, prog, sess, att, cnt, rec, qs, gl, pd] = await Promise.all([
+      const [prof, prog, sess, att, cnt, rec, qs, gl, pd, cc, ct] = await Promise.all([
         supabase.from('study_profile').select('*').maybeSingle(),
         supabase.from('study_progress').select('*'),
         supabase.from('study_sessions').select('*').order('started_at', { ascending: false }).limit(400),
@@ -154,7 +177,12 @@ export function StudyProvider({ children }: { children: ReactNode }) {
         supabase.from('study_questions').select('id,skill_key,level,text,choices,answer,hint,why,ko,card,created_at,batch').eq('active', true).order('created_at', { ascending: true }),
         loadPlanData(),
         loadMockData(),
+        supabase.from('study_attempts').select(COACH_FIELDS.join(',')).limit(1),
+        supabase.from('study_coach_state').select('concept_key').limit(1),
       ])
+      coachColsAvailable = !cc.error
+      setCoachCols(!cc.error)
+      setCoachTable(!ct.error)
       // 실전 모의고사 테이블은 10 SQL 실행 전이면 없음 → 모의고사 화면만 설정 안내
       setMockReady(!!pd)
       if (pd) {
@@ -175,7 +203,19 @@ export function StudyProvider({ children }: { children: ReactNode }) {
       if (pr) setProfile({ ...DEFAULT_PROFILE, ...pr })
       // 진행 중인 쓰기가 있으면 로컬 상태를 덮어쓰지 않음
       // ChatGPT 문제: 형식 검사 후 출제 풀에 등록, 아직 안 푼 문제는 우선 출제
-      const attemptRows = check(att) as StudyAttempt[]
+      // 같은 기록이 두 번 오지 않게 id로 정리 + 이 기기에 보관한 확신도·원인 합치기
+      const seenIds = new Set<string>()
+      const attemptRows = mergeMeta((check(att) as StudyAttempt[]).filter((a) => !a.id || (seenIds.has(a.id) ? false : (seenIds.add(a.id), true))))
+      // 열이 새로 생겼으면 이 기기에 보관한 값을 DB로 옮김
+      if (!cc.error) {
+        const pend = Object.entries(pendingMeta()).filter(([id]) => seenIds.has(id))
+        if (pend.length) {
+          enqueueRef.current?.('확신도·원인 옮기기', async () => {
+            for (const [id, m] of pend) check(await supabase.from('study_attempts').update(m).eq('id', id))
+            dropMeta(pend.map(([id]) => id))
+          })
+        }
+      }
       setAnswered(attemptRows.map((a) => a.question_id))
       {
         // 추가 문제 = DB(study_questions, ChatGPT 등) + 사이트에 탑재된 Claude 문제
@@ -287,6 +327,10 @@ export function StudyProvider({ children }: { children: ReactNode }) {
     [pump],
   )
 
+  useEffect(() => {
+    enqueueRef.current = enqueue
+  }, [enqueue])
+
   // 저장 대기 중 창을 닫으려 하면 경고
   useEffect(() => {
     const h = (e: BeforeUnloadEvent) => {
@@ -295,6 +339,43 @@ export function StudyProvider({ children }: { children: ReactNode }) {
     window.addEventListener('beforeunload', h)
     return () => window.removeEventListener('beforeunload', h)
   }, [])
+
+  // 지텔프 시험일: 계획에 등록한 가장 가까운 지텔프 시험 → 없으면 프로필 값
+  const gtelpExamDate = useMemo(() => {
+    const t = todayKST()
+    return exams.filter((g) => g.exam_type === 'gtelp' && isOpenExam(g, t)).sort((a, b) => a.exam_date.localeCompare(b.exam_date))[0]?.exam_date ?? profile.gtelp_exam_date ?? null
+  }, [exams, profile.gtelp_exam_date])
+  const model = useMemo(() => buildModel(progress, attempts, mockAttempts, todayKST(), gtelpExamDate), [progress, attempts, mockAttempts, gtelpExamDate])
+
+  // ChatGPT가 읽는 개념별 상태 공유 (13_study_coach.sql 실행 후) — 바뀐 경우에만, 학습 기록 저장과 별도로
+  useEffect(() => {
+    if (!coachTable || loading || !ready) return
+    const rows = coachRows(model)
+    const sig = JSON.stringify(rows)
+    if (sig === lastCoach.current) return
+    const t = setTimeout(async () => {
+      lastCoach.current = sig
+      const now = new Date().toISOString()
+      const { error } = await supabase.from('study_coach_state').upsert(rows.map((r) => ({ ...r, updated_at: now })), { onConflict: 'user_id,subject,concept_key' })
+      if (error) {
+        lastCoach.current = ''
+        console.warn('학습 상태 공유 실패', error.message)
+      }
+    }, 4000)
+    return () => clearTimeout(t)
+  }, [model, coachTable, loading, ready])
+
+  const setAttemptMeta = useCallback(
+    (id: string, meta: AttemptMeta) => {
+      setAttempts((list) => list.map((a) => (a.id === id ? { ...a, ...meta } : a)))
+      if (!coachColsAvailable) {
+        putMeta(id, meta)
+        return
+      }
+      enqueue('오답 원인', async () => check(await supabase.from('study_attempts').update(meta).eq('id', id)))
+    },
+    [enqueue],
+  )
 
   const value = useMemo<StudyCtx>(
     () => ({
@@ -370,8 +451,12 @@ export function StudyProvider({ children }: { children: ReactNode }) {
         check(await supabase.from('study_profile').upsert({ ...next, user_id: user!.id, updated_at: new Date().toISOString() }, { onConflict: 'user_id' }))
         setProfile(next)
       },
+      model,
+      gtelpExamDate,
+      coachCols,
+      setAttemptMeta,
     }),
-    [ready, loading, error, profile, progress, sessions, attempts, totalAttempts, records, extra, planReady, mockReady, mockRounds, mockQuestions, mockPassages, mockAttempts, rounds, exams, planSettings, dailyPlans, planTasks, recalcSignal, load, enqueue, pendingWrites, writeError, pump, user],
+    [ready, loading, error, profile, progress, sessions, attempts, totalAttempts, records, extra, planReady, mockReady, mockRounds, mockQuestions, mockPassages, mockAttempts, rounds, exams, planSettings, dailyPlans, planTasks, recalcSignal, load, enqueue, pendingWrites, writeError, pump, user, model, gtelpExamDate, coachCols, setAttemptMeta],
   )
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
@@ -392,11 +477,15 @@ export const studyApi = {
   async updateSession(id: string, patch: Partial<StudySessionRow>) {
     check(await supabase.from('study_sessions').update(patch).eq('id', id))
   },
+  /** id를 미리 정해 보내므로 재시도해도 같은 풀이가 두 번 저장되지 않음 */
   async insertAttempts(rows: StudyAttempt[]) {
-    if (rows.length) check(await supabase.from('study_attempts').insert(rows))
+    if (!rows.length) return
+    const clean = rows.map(forDb)
+    if (clean.every((r) => r.id)) check(await supabase.from('study_attempts').upsert(clean, { onConflict: 'id', ignoreDuplicates: true }))
+    else check(await supabase.from('study_attempts').insert(clean))
   },
   async insertAttempt(a: StudyAttempt) {
-    check(await supabase.from('study_attempts').insert(a))
+    await studyApi.insertAttempts([a])
   },
   async upsertProgress(rows: StudyProgress[]) {
     if (!rows.length) return

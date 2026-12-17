@@ -5,7 +5,7 @@ import { addDays, todayKST } from '../lib/date'
 import { useStudy } from './useStudy'
 import { useStartStudy } from './useStartStudy'
 import { activeExam, type PlanTask, type StudyExam } from './goals'
-import { evalTask, readiness, skillStats, takenBatches, type DayData, type PlanData } from './planner'
+import { evalTask, extraSecondsByDate, readiness, skillStats, takenBatches, type DayData, type PlanData } from './planner'
 import { kstHour, runRecalc, type RecalcReason } from './recalc'
 import { mockApi } from './mockApi'
 import { runPlanFor } from './todayFlow'
@@ -47,9 +47,12 @@ export function usePlan(examId?: string | null) {
   const settings = exam ? st.planSettings.find((s) => s.exam_id === exam.id) ?? null : null
   const plans = useMemo(() => (exam ? st.dailyPlans.filter((p) => p.exam_id === exam.id) : []), [st.dailyPlans, exam])
   const tasks = useMemo(() => (exam ? st.planTasks.filter((t) => t.exam_id === exam.id) : []), [st.planTasks, exam])
-  const dayData: DayData = useMemo(() => ({ sessions: st.sessions, attempts: st.attempts, records: st.records, progress: st.progress, aiByDate }), [st.sessions, st.attempts, st.records, st.progress, aiByDate])
-  const stats = useMemo(() => skillStats(st.progress, st.attempts, today), [st.progress, st.attempts, today])
-  const ready = useMemo(() => readiness(st.sessions, st.records), [st.sessions, st.records])
+  const dayData: DayData = useMemo(
+    () => ({ sessions: st.sessions, attempts: st.attempts, records: st.records, progress: st.progress, aiByDate, mockAttempts: st.mockAttempts, extraSec: extraSecondsByDate(st.mockAttempts, st.planTasks) }),
+    [st.sessions, st.attempts, st.records, st.progress, aiByDate, st.mockAttempts, st.planTasks],
+  )
+  const stats = useMemo(() => skillStats(st.model), [st.model])
+  const ready = useMemo(() => readiness(st.sessions, st.records, st.mockAttempts), [st.sessions, st.records, st.mockAttempts])
   const tasksOf = useCallback((planId: string) => tasks.filter((t) => t.plan_id === planId).sort((a, b) => a.seq - b.seq), [tasks])
   const todayPlan = plans.find((p) => p.plan_date === today) ?? null
   return { st, exam, settings, plans, tasks, tasksOf, today, todayPlan, dayData, stats, ready, aiByDate, evalOf: (t: PlanTask) => evalTask(t, dayData) }
@@ -80,6 +83,9 @@ export function useRecalc() {
           records: st.records,
           mockBatches: st.extra?.mockBatches ?? [],
           aiByDate,
+          model: st.model,
+          mockAttempts: st.mockAttempts,
+          extraSec: extraSecondsByDate(st.mockAttempts, st.planTasks),
         }
         const r = await runRecalc({ exam, settings: data.settings, plans: st.dailyPlans.filter((p) => p.exam_id === exam.id).map((p) => ({ ...p })), tasks: st.planTasks.filter((t) => t.exam_id === exam.id).map((t) => ({ ...t })), data }, reason)
         await st.reloadPlan()
@@ -163,7 +169,9 @@ export function useStartTask() {
   const { startBlocks, busy, err } = useStartStudy()
   const today = todayKST()
   const start = async (t: PlanTask) => {
-    const rp = runPlanFor(t, { progress: st.progress, attempts: st.attempts, sessions: st.sessions, mockBatches: st.extra?.mockBatches ?? [], today, rounds: st.rounds })
+    const openRound = st.mockAttempts.find((a) => a.status === 'in_progress' && a.plan_task_id === t.id)
+    if (openRound) return nav(`/study/exam/${openRound.id}`)
+    const rp = runPlanFor(t, { progress: st.progress, model: st.model, sessions: st.sessions, mockBatches: st.extra?.mockBatches ?? [], today, rounds: st.rounds })
     if (rp.type === 'session') {
       const open = st.sessions.find((x) => x.status === 'active' && (x.state as { planTaskId?: string; finished?: boolean })?.planTaskId === t.id && !(x.state as { finished?: boolean }).finished && !isMockState(x.state))
       if (open) return nav(`/study/session/${open.id}`)
@@ -190,6 +198,6 @@ export function useStartTask() {
   }
   const startable = (t: PlanTask) =>
     !['listening', 'reading', 'exam', 'custom', 'full_mock'].includes(t.kind) ||
-    (t.kind === 'reading' && runPlanFor(t, { progress: st.progress, attempts: st.attempts, sessions: st.sessions, mockBatches: [], today, rounds: st.rounds }).type === 'round')
+    (t.kind === 'reading' && runPlanFor(t, { progress: st.progress, model: st.model, sessions: st.sessions, mockBatches: [], today, rounds: st.rounds }).type === 'round')
   return { start, startable, busy, err }
 }
