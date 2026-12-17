@@ -8,7 +8,7 @@ import PLAN_SQL from '../../supabase/07_study_plan.sql?raw'
 import { studyApi, useStudy, normExam } from './useStudy'
 import { usePlan, useRecalc, useStartTask } from './planHooks'
 import { SECTION_LABEL, SKILL_STATE_LABEL, dayAttempts, defaultStrategy, grammarNeeded, phasesOf, type Section } from './planner'
-import { AREA_LABEL, EXAM_TYPE_LABEL, KIND_LABEL, PHASE_LABEL, PREP_LABEL, PRIORITY_LABEL, isOpenExam, type Area, type DailyPlan, type ExamType, type PlanTask, type PrepStatus, type StudyExam, type TaskKind } from './goals'
+import { AREA_LABEL, EXAM_TYPE_LABEL, KIND_LABEL, PHASE_LABEL, PREP_LABEL, PRIORITY_LABEL, isOpenExam, type Area, type DailyPlan, type ExamType, type PlanSettings, type PlanTask, type PrepStatus, type StudyExam, type TaskKind } from './goals'
 import { CONCEPT_MAP, CURRICULUM } from './content'
 import { fmtHM } from './stats'
 import { ResultForm } from './planParts'
@@ -677,9 +677,21 @@ function StrategyCard({ plan }: { plan: Plan }) {
   const [we, setWe] = useState(String(s?.weekend_minutes ?? exam.daily_max_minutes))
   const [rest, setRest] = useState<number[]>(s?.rest_weekdays ?? [])
   const [auto, setAuto] = useState(s?.auto_recalc !== false)
-  const save = (extra: Record<string, unknown> = {}) => {
+  const al = s?.strategy?.allocator
+  const [jobUntil, setJobUntil] = useState(al?.job_until ?? '')
+  const [fwd, setFwd] = useState(al?.full_weekday != null ? String(al.full_weekday) : '')
+  const [fwe, setFwe] = useState(al?.full_weekend != null ? String(al.full_weekend) : '')
+  const [wf, setWf] = useState(String(Math.round((al?.workout_factor ?? 1) * 100)))
+  const save = (extra: { strategy?: PlanSettings['strategy'] } = {}) => {
+    const allocator = {
+      job_until: jobUntil || null,
+      full_weekday: fwd ? Math.max(0, Number(fwd)) : null,
+      full_weekend: fwe ? Math.max(0, Number(fwe)) : null,
+      workout_factor: Math.min(1, Math.max(0.5, (Number(wf) || 100) / 100)),
+    }
+    const strategy = { ...(extra.strategy ?? s?.strategy ?? {}), allocator }
     st.enqueue('계획 설정', async () => {
-      await studyApi.saveSettings({ exam_id: exam.id, weekday_minutes: Number(wd), weekend_minutes: Number(we), rest_weekdays: rest, auto_recalc: auto, ...extra })
+      await studyApi.saveSettings({ exam_id: exam.id, weekday_minutes: Number(wd), weekend_minutes: Number(we), rest_weekdays: rest, auto_recalc: auto, strategy })
       await st.reloadPlan()
       st.requestRecalc()
     })
@@ -715,16 +727,33 @@ function StrategyCard({ plan }: { plan: Plan }) {
           </div>
         </Field>
       </div>
+      <div className="mt-3 grid gap-3 border-t border-zinc-100 pt-3 sm:grid-cols-4 dark:border-zinc-800">
+        <Field label="직장 병행 마지막 날">
+          <Input type="date" value={jobUntil} onChange={(e) => setJobUntil(e.target.value)} />
+        </Field>
+        <Field label="전업 평일 (분)">
+          <Input type="number" placeholder="전업 후" value={fwd} onChange={(e) => setFwd(e.target.value)} disabled={!jobUntil} />
+        </Field>
+        <Field label="전업 주말 (분)">
+          <Input type="number" placeholder="전업 후" value={fwe} onChange={(e) => setFwe(e.target.value)} disabled={!jobUntil} />
+        </Field>
+        <Field label="운동하는 날 비율 (%)">
+          <Input type="number" min={50} max={100} value={wf} onChange={(e) => setWf(e.target.value)} />
+        </Field>
+      </div>
+      <p className="mt-1 text-[11px] text-zinc-500">
+        직장 병행 마지막 날을 넣으면 다음 날부터 전업 시간으로 계획해요. 운동 탭에 운동 계획·기록이 있는 날은 공부 시간을 설정한 비율만큼 줄여요(100% = 그대로). 공부하지 못한 시간은 다음 날로 쌓지 않고 우선순위만 다시 정해요.
+      </p>
       <label className="mt-2 flex items-center gap-2 text-sm">
         <input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} /> 자동 재계산 (매일 접속 시 · 학습 세션 종료 후)
       </label>
-      <p className="mt-1 text-[11px] text-zinc-500">하루 시간은 시험 목표의 최소~최대({exam.daily_min_minutes}~{exam.daily_max_minutes}분) 안에서만 쓰여요.</p>
+      <p className="mt-1 text-[11px] text-zinc-500">직장 병행 기간의 하루 시간은 시험 목표의 최소~최대({exam.daily_min_minutes}~{exam.daily_max_minutes}분) 안에서 쓰여요.</p>
       <div className="mt-3 flex flex-wrap gap-2">
         <button className="btn-primary" onClick={() => save()}>
           설정 저장 · 재계산
         </button>
         {s?.strategy?.phases?.length ? (
-          <button className="btn-outline" onClick={() => save({ strategy: { version: 1, phases: defaultStrategy(exam, plan.today) } })}>
+          <button className="btn-outline" onClick={() => save({ strategy: { ...(s?.strategy ?? {}), version: 1, phases: defaultStrategy(exam, plan.today) } })}>
             시험일 기준 기본 전략으로 다시 맞추기
           </button>
         ) : null}

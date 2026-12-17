@@ -12,6 +12,7 @@ import { runPlanFor } from './todayFlow'
 import { newMockState } from './mock'
 import { isMockState } from './types'
 import { studyApi } from './useStudy'
+import { useData } from '../hooks/useData'
 
 // ───────── AI 공부 시간 (ai_study_logs, 없으면 빈 값) ─────────
 let aiCache: { at: number; map: Map<string, number> } | null = null
@@ -60,9 +61,21 @@ export function usePlan(examId?: string | null) {
 
 /** 재계산 실행 (한 번에 하나만) */
 let running = false
+/** 운동 계획·완료가 있는 날 (휴식 제외) — 하루 공부 시간 배분에 사용 */
+export function useWorkoutDates(): Set<string> {
+  const fit = useData()
+  return useMemo(() => {
+    const s = new Set<string>()
+    for (const p of fit.plans) if (p.status !== 'skipped' && p.kind !== 'rest') s.add(p.workout_date)
+    for (const x of fit.sessions) if (x.status !== 'skipped' && x.kind !== 'rest') s.add(x.workout_date)
+    return s
+  }, [fit.plans, fit.sessions])
+}
+
 export function useRecalc() {
   const st = useStudy()
   const aiByDate = useAiMinutes()
+  const workoutDates = useWorkoutDates()
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState<string | null>(null)
   const run = useCallback(
@@ -84,6 +97,7 @@ export function useRecalc() {
           mockBatches: st.extra?.mockBatches ?? [],
           aiByDate,
           model: st.model,
+          workoutDates,
           mockAttempts: st.mockAttempts,
           extraSec: extraSecondsByDate(st.mockAttempts, st.planTasks),
         }
@@ -97,7 +111,7 @@ export function useRecalc() {
         setBusy(false)
       }
     },
-    [st, aiByDate],
+    [st, aiByDate, workoutDates],
   )
   return { run, busy, msg }
 }

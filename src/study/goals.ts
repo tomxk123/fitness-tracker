@@ -38,6 +38,13 @@ export interface PhaseDef {
   targets?: Record<string, number>
 }
 
+/** 하루 공부 시간 배분 (study_plan_settings.strategy 안에 저장 — 새 열 없음) */
+export interface Allocator {
+  job_until?: string | null // 이 날까지 직장 병행, 다음 날부터 전업
+  full_weekday?: number | null // 전업 평일 공부 시간(분)
+  full_weekend?: number | null // 전업 주말 공부 시간(분)
+  workout_factor?: number | null // 운동(계획·완료)이 있는 날 공부 시간 비율 0.5~1
+}
 export interface PlanSettings {
   id?: string
   exam_id: string
@@ -45,7 +52,7 @@ export interface PlanSettings {
   weekday_minutes: number
   weekend_minutes: number
   rest_weekdays: number[]
-  strategy: { version?: number; phases?: PhaseDef[] }
+  strategy: { version?: number; phases?: PhaseDef[]; allocator?: Allocator }
   last_recalc_at: string | null
   last_recalc_on: string | null
   last_recalc_reason: string | null

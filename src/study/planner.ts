@@ -138,6 +138,7 @@ export interface PlanData {
   mockBatches: MockBatch[]
   model: StudyModel
   mockAttempts?: MockAttempt[]
+  workoutDates?: Set<string> // 운동 계획·완료가 있는 날
 }
 
 export interface GenDay {
@@ -158,10 +159,22 @@ export interface KeepInfo {
 const isWeekend = (d: string) => [0, 6].includes(parseYMD(d).getUTCDay())
 const weekday = (d: string) => parseYMD(d).getUTCDay()
 
-export function dayBudget(exam: StudyExam, s: PlanSettings | null, date: string): number {
+/**
+ * 그날 쓸 수 있는 공부 시간(분)
+ *  - 직장 병행 기간: 평일·주말 설정값 / 전업 전환일 다음 날부터: 전업 평일·주말 값 (시험 목표의 최대 시간보다 길어도 됨)
+ *  - 운동(계획·완료)이 있는 날: 설정한 비율만큼 줄임 (피로 누적으로 계획을 못 지키는 것을 막음)
+ */
+export function dayBudget(exam: StudyExam, s: PlanSettings | null, date: string, workoutDates?: Set<string>): number {
   if (s?.rest_weekdays?.includes(weekday(date))) return 0
-  const base = isWeekend(date) ? s?.weekend_minutes ?? exam.daily_max_minutes : s?.weekday_minutes ?? exam.daily_min_minutes
-  return Math.max(exam.daily_min_minutes, Math.min(exam.daily_max_minutes, base))
+  const al = s?.strategy?.allocator
+  const weekend = isWeekend(date)
+  const full = !!al?.job_until && date > al.job_until
+  const job = weekend ? s?.weekend_minutes ?? exam.daily_max_minutes : s?.weekday_minutes ?? exam.daily_min_minutes
+  const base = full ? (weekend ? al?.full_weekend : al?.full_weekday) ?? job : job
+  const cap = full ? Math.max(exam.daily_max_minutes, base) : exam.daily_max_minutes
+  const workout = !!workoutDates?.has(date) && !!al?.workout_factor && al.workout_factor < 1
+  const v = workout ? Math.round(base * Math.max(0.5, al!.workout_factor!)) : base
+  return Math.min(cap, Math.max(workout ? 0 : exam.daily_min_minutes, v))
 }
 
 const T = (kind: TaskKind, area: Area, titleText: string, minutes: number, o: Partial<TaskDraft> = {}): TaskDraft => ({
@@ -266,8 +279,9 @@ export function generateDays(d: PlanData, from: string, keep: Map<string, KeepIn
       continue
     }
 
-    const cap = exam.daily_max_minutes
-    let planned = Math.min(cap, dayBudget(exam, d.settings, date) + (extra.get(date) ?? 0))
+    const budgetToday = dayBudget(exam, d.settings, date, d.workoutDates)
+    const cap = Math.max(exam.daily_max_minutes, budgetToday)
+    let planned = Math.min(cap, budgetToday + (extra.get(date) ?? 0))
     if (ph.key === 'eve') planned = Math.min(planned, Math.max(30, Math.round(exam.daily_min_minutes * 0.75)))
     if (planned === 0) {
       out.push({ plan_date: date, phase: ph.key, goal_text: '쉬는 날', planned_minutes: 0, ai_minutes: 0, tasks: [], basis: {} })
