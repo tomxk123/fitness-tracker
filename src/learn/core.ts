@@ -13,7 +13,7 @@ export const CONFIDENCE_LABEL: Record<Confidence, string> = { sure: '확실함',
 export type ErrorCause = 'concept' | 'confusion' | 'careless' | 'time' | 'guess_correct' | 'unsure_correct'
 export const CAUSE_LABEL: Record<ErrorCause, string> = {
   concept: '개념 부족',
-  confusion: '다른 문법과 혼동',
+  confusion: '비슷한 개념과 혼동',
   careless: '실수',
   time: '시간 부족',
   guess_correct: '찍어서 맞힘',
@@ -230,7 +230,7 @@ export function causeOf(e: { correct: boolean; hint: boolean; confidence: Confid
 export interface Remedy {
   label: string
   recap: boolean // 쉬운 설명 다시 보기
-  compare: boolean // 헷갈린 문법과 비교 설명
+  compare: boolean // 헷갈린 개념과 비교 설명
   items: { delta: -1 | 0; after: number; why: string }[] // 같은 개념의 '새' 문제 (난이도 변화, 몇 문제 뒤에 낼지)
   timed: boolean // 시간 제한 연습 필요
 }
@@ -241,7 +241,7 @@ export function remedyFor(cause: ErrorCause): Remedy {
     case 'concept':
       return { label: '쉬운 설명 → 한 단계 쉬운 새 문제 → 몇 문제 뒤 같은 난이도 새 문제', recap: true, compare: false, items: [{ delta: -1, after: 0, why: '기초 확인' }, { delta: 0, after: 2, why: '다시 확인' }], timed: false }
     case 'confusion':
-      return { label: '헷갈린 문법과 비교 + 변형 문제', recap: false, compare: true, items: [{ delta: 0, after: 0, why: '구별 연습' }], timed: false }
+      return { label: '헷갈린 개념과 비교 + 변형 문제', recap: false, compare: true, items: [{ delta: 0, after: 0, why: '구별 연습' }], timed: false }
     case 'careless':
       return { label: '비슷한 함정 문제 1개', recap: false, compare: false, items: [{ delta: 0, after: 1, why: '같은 함정 확인' }], timed: false }
     case 'time':

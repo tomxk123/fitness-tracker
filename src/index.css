@@ -1,3 +1,5 @@
+@import './history/study.css';
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;

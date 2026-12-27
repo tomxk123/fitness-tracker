@@ -11,6 +11,7 @@ import { roundInfos, type MockAttempt, type MockPassageLite, type MockQuestionLi
 import { buildModel, coachRows, type StudyModel } from './model'
 import { isOpenExam } from './goals'
 import { dropMeta, mergeMeta, pendingMeta, putMeta, type AttemptMeta } from './attemptMeta'
+import { useSubjectPrefs } from '../subjects/prefs'
 
 const DEFAULT_PROFILE: Omit<StudyProfile, 'user_id'> = {
   exam_name: '2027 경찰공무원(순경) 공채',
@@ -347,10 +348,15 @@ export function StudyProvider({ children }: { children: ReactNode }) {
   }, [exams, profile.gtelp_exam_date])
   const model = useMemo(() => buildModel(progress, attempts, mockAttempts, todayKST(), gtelpExamDate), [progress, attempts, mockAttempts, gtelpExamDate])
 
+  // 응시 완료로 보관 중(남은 지텔프 시험이 없고 자동 계획도 꺼짐)이면 ChatGPT에 새 영어 문제를 요청하지 않음
+  const subjects = useSubjectPrefs()
+  const prefsLoaded = subjects.loaded
+  const paused = !subjects.pref('gtelp').auto_plan && !exams.some((g) => g.exam_type === 'gtelp' && isOpenExam(g, todayKST()))
+
   // ChatGPT가 읽는 개념별 상태 공유 (13_study_coach.sql 실행 후) — 바뀐 경우에만, 학습 기록 저장과 별도로
   useEffect(() => {
-    if (!coachTable || loading || !ready) return
-    const rows = coachRows(model)
+    if (!coachTable || loading || !ready || !prefsLoaded) return
+    const rows = coachRows(model).map((r) => (paused ? { ...r, need_new: 0, need_levels: [], next_action: '응시 완료로 보관 중이라 새 문제가 필요 없음' } : r))
     const sig = JSON.stringify(rows)
     if (sig === lastCoach.current) return
     const t = setTimeout(async () => {
@@ -363,7 +369,7 @@ export function StudyProvider({ children }: { children: ReactNode }) {
       }
     }, 4000)
     return () => clearTimeout(t)
-  }, [model, coachTable, loading, ready])
+  }, [model, coachTable, loading, ready, prefsLoaded, paused])
 
   const setAttemptMeta = useCallback(
     (id: string, meta: AttemptMeta) => {

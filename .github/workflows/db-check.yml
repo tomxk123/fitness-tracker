@@ -27,7 +27,8 @@ jobs:
           case "$KEY" in sb_secret_*|*service_role*) echo "publishable 키가 아님 — 중단"; exit 1;; esac
           for t in mock_rounds ai_lessons study_plan_settings \
                    kh_units kh_concepts kh_questions kh_progress kh_attempts kh_unit_progress kh_sessions kh_settings \
-                   study_subject_prefs kh_content_status kh_concept_coverage; do
+                   study_subject_prefs kh_content_status kh_concept_coverage study_coach_state \
+                   kh_mock_rounds kh_mock_questions kh_mock_attempts kh_curriculum kh_unit_status kh_next_units kh_question_needs; do
             code=$(curl -s -o body.json -w '%{http_code}' "$URL/rest/v1/$t?select=*&limit=1" -H "apikey: $KEY")
             info=$(jq -r 'if type=="object" then "\(.code // "") \(.message // "")" else "rows=\(length)" end' body.json 2>/dev/null || head -c 200 body.json)
             echo "RESULT $t http=$code $info"

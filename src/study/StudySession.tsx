@@ -31,7 +31,7 @@ export default function StudySession() {
   if (!row) {
     return (
       <div className="p-8 text-center text-sm text-zinc-500">
-        {st.loading ? '불러오는 중…' : <>세션을 찾을 수 없습니다. <Link to="/study" className="underline">돌아가기</Link></>}
+        {st.loading ? '불러오는 중…' : <>세션을 찾을 수 없습니다. <Link to="/study/english" className="underline">돌아가기</Link></>}
       </div>
     )
   }
@@ -226,7 +226,7 @@ function Runner({ row }: { row: StudySessionRow }) {
 
   function exit() {
     persist(state)
-    nav(state.planTaskId ? '/study/today' : '/study')
+    nav(state.planTaskId ? '/study/today' : '/study/english')
   }
 
   const pct = state.totalSteps ? Math.min(1, state.doneSteps / state.totalSteps) : 0
@@ -748,7 +748,7 @@ function Summary({ state }: { state: SessionState }) {
           )}
           <button className="btn-outline py-3" disabled={busy} onClick={() => start('m5')}>약점 5분</button>
           <Link to="/study#skills" className="btn-outline py-3">다른 유형 고르기</Link>
-          <Link to="/study" className="btn-ghost py-3">대시보드</Link>
+          <Link to="/study/english" className="btn-ghost py-3">영어 학습</Link>
         </div>
       </div>
     </div>

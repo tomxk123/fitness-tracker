@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { NavLink, Outlet } from 'react-router-dom'
+import { Suspense, useEffect, useState } from 'react'
+import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import {
   LayoutDashboard,
   CalendarDays,
@@ -16,7 +16,6 @@ import {
   WifiOff,
   GraduationCap,
   BrainCircuit,
-  Landmark,
   PanelLeftClose,
   PanelLeftOpen,
 } from 'lucide-react'
@@ -25,19 +24,24 @@ import { useData } from '../hooks/useData'
 import { useTheme } from '../hooks/useTheme'
 import { cx } from './ui'
 import { fmtDateTimeKST } from '../lib/date'
+import ErrorBoundary from './ErrorBoundary'
 
 const NAV = [
   { to: '/', label: '대시보드', short: '홈', icon: LayoutDashboard, mobile: true },
+  { to: '/study', label: '공부', short: '공부', icon: GraduationCap, mobile: true },
   { to: '/calendar', label: '훈련 캘린더', short: '캘린더', icon: CalendarDays, mobile: true },
   { to: '/strength', label: '근력운동', short: '근력', icon: Dumbbell, mobile: true },
   { to: '/overload', label: '점진적 과부하', short: '과부하', icon: TrendingUp, mobile: false },
   { to: '/running', label: '러닝', short: '러닝', icon: Footprints, mobile: true },
   { to: '/body', label: '신체 변화', short: '신체', icon: Scale, mobile: true },
-  { to: '/study', label: '경찰공무원 준비', short: '공부', icon: GraduationCap, mobile: true },
-  { to: '/history', label: '한국사능력검정', short: '한국사', icon: Landmark, mobile: true },
   { to: '/ai', label: 'AI 개발 공부', short: 'AI', icon: BrainCircuit, mobile: true },
   { to: '/settings', label: '설정 · 연동', short: '설정', icon: Settings, mobile: false },
 ]
+
+/** 공부 화면(한국사 · 영어 · 과목 관리) */
+const isStudyPath = (p: string) => /^\/(study|history)(\/|$)/.test(p)
+/** 문제 풀이·시험 중에는 메뉴를 숨기고 화면 전체를 씀 */
+const isFocusPath = (p: string) => /^\/history\/(today|practice)$/.test(p) || /^\/history\/mock\/[^/]+$/.test(p)
 
 function SyncBadge() {
   const { syncMode, lastSync, reload, error } = useData()
@@ -92,11 +96,19 @@ export default function Layout() {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
   const { error } = useData()
+  const { pathname } = useLocation()
+  const study = isStudyPath(pathname)
+  const focus = isFocusPath(pathname)
+  useEffect(() => {
+    document.body.classList.toggle('st-area', study)
+    return () => document.body.classList.remove('st-area')
+  }, [study])
+  const active = (to: string, isActive: boolean) => (to === '/study' ? study : isActive)
 
   return (
     <div className="flex min-h-full">
       {/* 데스크톱 사이드바 */}
-      <aside className={cx('sticky top-0 hidden h-screen w-56 shrink-0 flex-col border-r border-zinc-200 bg-white px-3 py-4 dark:border-zinc-800 dark:bg-zinc-900', navOpen && 'md:flex')}>
+      <aside className={cx('app-bar sticky top-0 hidden h-screen w-56 shrink-0 flex-col border-r border-zinc-200 bg-white px-3 py-4 dark:border-zinc-800 dark:bg-zinc-900', navOpen && 'md:flex')}>
         <div className="mb-6 flex items-center gap-2 px-2">
           <button className="btn-ghost order-last ml-auto p-1.5" onClick={() => setNavOpen(false)} aria-label="메뉴 숨기기" title="메뉴 숨기기 (Ctrl+B)">
             <PanelLeftClose size={18} />
@@ -116,7 +128,7 @@ export default function Layout() {
               className={({ isActive }) =>
                 cx(
                   'flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm',
-                  isActive
+                  active(n.to, isActive)
                     ? 'bg-zinc-100 font-semibold text-zinc-900 dark:bg-zinc-800 dark:text-white'
                     : 'text-zinc-600 hover:bg-zinc-50 dark:text-zinc-400 dark:hover:bg-zinc-800/60',
                 )
@@ -143,7 +155,7 @@ export default function Layout() {
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex items-center justify-between gap-2 border-b border-zinc-200 bg-white/85 px-4 py-2 backdrop-blur dark:border-zinc-800 dark:bg-zinc-950/85">
+        <header className={cx('app-bar sticky top-0 z-30 flex items-center justify-between gap-2 border-b border-zinc-200 bg-white/85 px-4 py-2 backdrop-blur dark:border-zinc-800 dark:bg-zinc-950/85', focus && 'hidden')}>
           <div className="flex items-center gap-2 md:hidden">
             <img src={`${import.meta.env.BASE_URL}favicon.svg`} alt="" className="h-6 w-6" />
             <span className="whitespace-nowrap text-sm font-bold">Fitness Tracker</span>
@@ -177,20 +189,24 @@ export default function Layout() {
             데이터를 불러오지 못했습니다: {error}
           </div>
         )}
-        <main className="mx-auto w-full max-w-6xl flex-1 px-4 pb-24 pt-4 md:pb-8">
-          <Outlet />
+        <main className={focus ? 'st-focus w-full flex-1' : 'mx-auto w-full max-w-6xl flex-1 px-4 pb-24 pt-4 md:pb-8'}>
+          <ErrorBoundary resetKey={pathname}>
+            <Suspense fallback={<div className="p-8 text-center text-sm text-zinc-500">불러오는 중…</div>}>
+              <Outlet />
+            </Suspense>
+          </ErrorBoundary>
         </main>
       </div>
 
       {/* 모바일 하단 탭 */}
-      <nav className="pb-safe fixed inset-x-0 bottom-0 z-40 grid grid-cols-8 border-t border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900 md:hidden">
+      <nav aria-label="메뉴" className={cx('app-bar pb-safe fixed inset-x-0 bottom-0 z-40 grid grid-cols-7 border-t border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900 md:hidden', focus && 'hidden')}>
         {NAV.filter((n) => n.mobile).map((n) => (
           <NavLink
             key={n.to}
             to={n.to}
             end={n.to === '/'}
             className={({ isActive }) =>
-              cx('flex min-w-0 flex-col items-center gap-0.5 py-2 text-[11px] tracking-tight', isActive ? 'text-blue-600 dark:text-blue-400' : 'text-zinc-500')
+              cx('flex min-w-0 flex-col items-center gap-0.5 py-2 text-[12px] tracking-tight', active(n.to, isActive) ? (n.to === '/study' ? 'font-bold text-[color:var(--st-green)]' : 'font-bold text-blue-600 dark:text-blue-400') : 'text-zinc-500')
             }
           >
             <n.icon size={20} />

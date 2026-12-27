@@ -34,8 +34,14 @@ const AiStep = lazy(() => import('./ai/AiStep'))
 const AiProjects = lazy(() => import('./ai/AiProjects'))
 const AiTerms = lazy(() => import('./ai/AiTerms'))
 const HistoryRoot = lazy(() => import('./history/HistoryRoot'))
-const HistoryHome = lazy(() => import('./history/HistoryHome'))
-const HistoryToday = lazy(() => import('./history/HistoryToday'))
+const StudyMain = lazy(() => import('./history/StudyMain'))
+const TodayRun = lazy(() => import('./history/TodayRun'))
+const Roadmap = lazy(() => import('./history/Roadmap'))
+const TimelinePage = lazy(() => import('./history/TimelinePage'))
+const ReviewNotes = lazy(() => import('./history/ReviewNotes'))
+const KhMockHome = lazy(() => import('./history/KhMockHome'))
+const KhMockExam = lazy(() => import('./history/KhMockExam'))
+const SubjectManager = lazy(() => import('./subjects/SubjectManager'))
 const HistoryUnit = lazy(() => import('./history/HistoryUnit'))
 const HistoryPractice = lazy(() => import('./history/HistoryPractice'))
 
@@ -65,7 +71,21 @@ function Gate() {
           <Route path="running" element={<Running />} />
           <Route path="body" element={<Body />} />
           <Route path="settings" element={<Settings />} />
-          <Route path="study" element={<StudyHome />} />
+          {/* 공부: 지금 과목은 한국사. 영어(지텔프)는 보관된 화면으로 그대로 이용 */}
+          <Route element={<HistoryRoot />}>
+            <Route path="study" element={<StudyMain />} />
+            <Route path="study/subjects" element={<SubjectManager />} />
+            <Route path="history" element={<Navigate to="/study" replace />} />
+            <Route path="history/today" element={<TodayRun />} />
+            <Route path="history/roadmap" element={<Roadmap />} />
+            <Route path="history/timeline" element={<TimelinePage />} />
+            <Route path="history/notes" element={<ReviewNotes />} />
+            <Route path="history/unit/:key" element={<HistoryUnit />} />
+            <Route path="history/practice" element={<HistoryPractice />} />
+            <Route path="history/mock" element={<KhMockHome />} />
+            <Route path="history/mock/:id" element={<KhMockExam />} />
+          </Route>
+          <Route path="study/english" element={<StudyHome />} />
           <Route path="study/session/:id" element={<StudySession />} />
           <Route path="study/notes" element={<StudyNotes />} />
           <Route path="study/mock" element={<MockHome />} />
@@ -80,12 +100,6 @@ function Gate() {
             <Route path="step/:n" element={<AiStep />} />
             <Route path="projects" element={<AiProjects />} />
             <Route path="terms" element={<AiTerms />} />
-          </Route>
-          <Route path="history" element={<HistoryRoot />}>
-            <Route index element={<HistoryHome />} />
-            <Route path="today" element={<HistoryToday />} />
-            <Route path="unit/:key" element={<HistoryUnit />} />
-            <Route path="practice" element={<HistoryPractice />} />
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>

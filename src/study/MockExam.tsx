@@ -356,7 +356,7 @@ function Result({ row }: { row: StudySessionRow & { state: MockState } }) {
       ) : (
         <div className="grid grid-cols-2 gap-2">
           <button className="btn-outline py-3" onClick={() => nav('/study/mock')}>다른 회차 · 다시 응시</button>
-          <Link to="/study" className="btn-primary py-3">공부 탭으로</Link>
+          <Link to="/study/english" className="btn-primary py-3">영어 학습으로</Link>
         </div>
       )}
     </div>

@@ -1,5 +1,5 @@
-// 과목별 우선순위 · 하루 목표 시간 · 일일 계획 자동 포함 (study_subject_prefs)
-// 테이블이 아직 없으면 기본값(지텔프 1순위 · 한국사 2순위 15분 · AI 수동)을 써요.
+// 과목별 우선순위 · 하루 목표 시간 · 자동 포함 여부 (study_subject_prefs)
+// 저장된 값이 없으면 기본값: 한국사 1순위 · 지텔프 보관(응시 완료) · AI는 원할 때 직접
 import { useEffect, useState } from 'react'
 import { supabase } from '../lib/supabase'
 
@@ -8,18 +8,18 @@ export interface SubjectPref {
   subject_key: SubjectKey
   priority: number
   daily_minutes: number
-  auto_plan: boolean
+  auto_plan: boolean // false면 메인 화면에서 숨기고 원할 때만 직접 시작
 }
 
-export const SUBJECT_META: Record<SubjectKey, { label: string; short: string; home: string; start: string; color: string }> = {
-  gtelp: { label: '영어 (G-TELP)', short: '지텔프', home: '/study', start: '/study/today?auto=1', color: '#2563eb' },
-  korean_history: { label: '한국사능력검정', short: '한국사', home: '/history', start: '/history/today', color: '#a16207' },
-  ai: { label: 'AI 개발 공부', short: 'AI', home: '/ai', start: '/ai', color: '#7c3aed' },
+export const SUBJECT_META: Record<SubjectKey, { label: string; short: string; home: string; color: string }> = {
+  korean_history: { label: '한국사능력검정', short: '한국사', home: '/study', color: '#2a7757' },
+  gtelp: { label: '영어 (지텔프)', short: '지텔프', home: '/study/english', color: '#2f5fa8' },
+  ai: { label: 'AI 개발 공부', short: 'AI', home: '/ai', color: '#7c3aed' },
 }
 
 export const DEFAULT_PREFS: SubjectPref[] = [
-  { subject_key: 'gtelp', priority: 1, daily_minutes: 60, auto_plan: true },
-  { subject_key: 'korean_history', priority: 2, daily_minutes: 15, auto_plan: true },
+  { subject_key: 'korean_history', priority: 1, daily_minutes: 60, auto_plan: true },
+  { subject_key: 'gtelp', priority: 2, daily_minutes: 60, auto_plan: false },
   { subject_key: 'ai', priority: 3, daily_minutes: 20, auto_plan: false },
 ]
 
@@ -54,10 +54,11 @@ export function useSubjectPrefs() {
   const prefs = cache?.prefs ?? merge([])
   return {
     loaded: !!cache,
-    ready: cache?.ready ?? false, // study_subject_prefs 테이블 존재 여부 (12 SQL)
+    ready: cache?.ready ?? false, // study_subject_prefs 표 존재 여부 (12 SQL)
     prefs,
     pref: (k: SubjectKey) => prefs.find((p) => p.subject_key === k)!,
     aiManual: !(prefs.find((p) => p.subject_key === 'ai')?.auto_plan ?? false),
+    /** 순서대로 우선순위를 다시 매겨 저장 */
     async save(next: SubjectPref[]) {
       const rows = next.map((p, i) => ({ ...p, priority: i + 1 }))
       const r = await supabase.from('study_subject_prefs').upsert(rows, { onConflict: 'user_id,subject_key' })
@@ -65,17 +66,5 @@ export function useSubjectPrefs() {
       cache = { ready: true, prefs: merge(rows) }
       emit()
     },
-    reload: load,
-  }
-}
-
-/** 한국사 하루 목표(분) 변경을 과목 설정에도 반영 */
-export async function syncHistoryMinutes(minutes: number) {
-  if (!cache?.ready) return
-  const next = cache.prefs.map((p) => (p.subject_key === 'korean_history' ? { ...p, daily_minutes: minutes } : p))
-  const r = await supabase.from('study_subject_prefs').upsert(next, { onConflict: 'user_id,subject_key' })
-  if (!r.error) {
-    cache = { ready: true, prefs: merge(next) }
-    emit()
   }
 }

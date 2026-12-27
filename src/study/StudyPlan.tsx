@@ -31,15 +31,15 @@ export default function StudyPlan() {
   const [editExam, setEditExam] = useState<Partial<StudyExam> | null>(null)
   const plan = usePlan(examId)
   const back = (
-    <Link to="/study" className="btn-ghost">
+    <Link to="/study/english" className="btn-ghost">
       <ArrowLeft size={16} />
-      공부 탭
+      영어 학습
     </Link>
   )
   if (st.loading) return <div className="p-8 text-center text-sm text-zinc-500">불러오는 중…</div>
   if (!st.planReady) return <Setup back={back} />
   const { exam, today } = plan
-  const open = st.exams.filter((g) => isOpenExam(g, today))
+  const open = st.exams.filter((g) => g.exam_type === 'gtelp' && isOpenExam(g, today))
 
   return (
     <div className="space-y-4">

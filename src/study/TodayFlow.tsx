@@ -14,7 +14,7 @@ import { KIND_LABEL, PHASE_LABEL, type PlanTask, type TaskKind } from './goals'
 import { isMockState, type MockState, type SessionState } from './types'
 import { mockApi } from './mockApi'
 import { useSubjectPrefs } from '../subjects/prefs'
-import { NextSubject } from '../subjects/SubjectHub'
+import { NextSubject } from '../subjects/NextSubject'
 import { StudiedToday } from '../subjects/StudyCheck'
 import { gtelpDates } from '../subjects/studyDays'
 
@@ -153,9 +153,9 @@ export default function TodayFlow() {
 
   if (st.loading) return <div className="p-8 text-center text-sm text-zinc-500">불러오는 중…</div>
   const back = (
-    <Link to="/study" className="btn-ghost">
+    <Link to="/study/english" className="btn-ghost">
       <ArrowLeft size={16} />
-      공부 탭
+      영어 학습
     </Link>
   )
   if (!st.planReady || !exam)
@@ -428,7 +428,7 @@ function DaySummary({ plan, deferred, onUndefer }: { plan: ReturnType<typeof use
           <h2 className="text-lg font-bold">{allDone ? '오늘의 학습을 모두 마쳤어요!' : '오늘 할 수 있는 학습을 마쳤어요'}</h2>
         </div>
         <div className="mt-3">
-          <NextSubject after="gtelp" />
+          <NextSubject />
         </div>
         <div className="mt-4 grid grid-cols-3 gap-3">
           <SumStat label="오늘 공부" value={done.length > 0 || gtelpDates(st.sessions, st.attempts, st.mockAttempts).has(today) ? '✓ 완료' : '-'} sub={`${fmtMD(today)} (${weekdayKo(today)})`} />
@@ -489,8 +489,8 @@ function DaySummary({ plan, deferred, onUndefer }: { plan: ReturnType<typeof use
         <Link to="/study/plan" className="btn-outline py-3">
           캘린더 · 계획 보기
         </Link>
-        <Link to="/study" className="btn-primary py-3">
-          공부 탭
+        <Link to="/study/english" className="btn-primary py-3">
+          영어 학습
         </Link>
       </div>
     </section>

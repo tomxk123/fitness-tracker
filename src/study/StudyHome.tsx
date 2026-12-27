@@ -1,6 +1,6 @@
 import { useMemo, useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { Play, RotateCw, Sparkles, ChevronRight, Copy, CheckCircle2, AlertTriangle, CalendarRange, ClipboardCheck, Target, Timer, Zap } from 'lucide-react'
+import { ArrowLeft, Play, RotateCw, Sparkles, ChevronRight, Copy, CheckCircle2, AlertTriangle, CalendarRange, ClipboardCheck, Target, Timer, Zap } from 'lucide-react'
 import { useStudy } from './useStudy'
 import { useStartStudy } from './useStartStudy'
 import { Badge, Card, ErrorText, Field, Hint, Input, PageTitle, Progress, cx } from '../components/ui'
@@ -15,7 +15,7 @@ import SkillPicker from './SkillPicker'
 import { usePlan } from './planHooks'
 import { PHASE_LABEL, activeExam, isOpenExam } from './goals'
 import { useTodayStatus } from './TodayFlow'
-import { SubjectHub } from '../subjects/SubjectHub'
+import { useEnglishStatus } from '../subjects/english'
 import { StudiedToday, StudyCheckCard } from '../subjects/StudyCheck'
 import { gtelpDates } from '../subjects/studyDays'
 import { SKILL_STATE_LABEL, STATE_TONE, mockHistory, overallScore, type MockHistoryRow } from './model'
@@ -33,9 +33,17 @@ function Home() {
   const hasPlan = st.planReady && !!activeExam(st.exams, today)
   return (
     <div className="space-y-4">
-      <PageTitle title="경찰공무원 준비" sub={`${st.profile.exam_name} · ${fmtFull(today)}`} />
+      <PageTitle
+        title="영어 (지텔프)"
+        sub={fmtFull(today)}
+        action={
+          <Link to="/study" className="btn-ghost">
+            <ArrowLeft size={16} /> 공부 화면
+          </Link>
+        }
+      />
+      <ArchiveNotice />
       <CoachCard />
-      <SubjectHub />
       {hasPlan ? <TodayHero /> : <DailyHero />}
       {!hasPlan && <PlanEntry />}
       <ReadinessCard />
@@ -49,6 +57,22 @@ function Home() {
   )
 }
 
+/** 응시 완료로 보관 중일 때의 안내 — 기록과 연습은 그대로 쓸 수 있음 */
+function ArchiveNotice() {
+  const e = useEnglishStatus()
+  if (e.loading || !e.archived) return null
+  return (
+    <section className="card flex flex-wrap items-center gap-3 p-4 text-sm">
+      <p className="min-w-0 flex-1 leading-relaxed">
+        <b>응시 완료로 보관 중이에요.</b> 문제, 오답, 모의고사, 학습 기록은 모두 남아 있고 여기서 언제든 다시 풀 수 있어요.
+      </p>
+      <Link to="/study/subjects" className="btn-outline shrink-0">
+        다시 공부하기로 바꾸기
+      </Link>
+    </section>
+  )
+}
+
 /** 맨 위 요약: 시험까지 남은 날 · 오늘 복습 · 지금 가장 약한 개념 (바로 보완) */
 function CoachCard() {
   const st = useStudy()
@@ -58,14 +82,8 @@ function CoachCard() {
   // 배운 유형 + 아직 안 배웠지만 실전에서 틀린 유형 (실전에서 확인된 유형 제외)
   const weakest = useMemo(() => st.model.list.filter((s) => (s.introduced || (s.mock.n > 0 && (s.mock.rate ?? 1) < 0.7)) && s.state !== 'confirmed').sort((x, y) => y.priority - x.priority).slice(0, 2), [st.model])
   const dd = (d: string | null | undefined) => (d ? diffDays(d, today) : null)
-  const open = st.exams.filter((g) => isOpenExam(g, today))
-  const police = open.find((g) => g.exam_type === 'police')?.exam_date ?? st.profile.exam_date
-  const kh = open.find((g) => g.exam_type === 'korean_history')?.exam_date ?? null
-  const chips = [
-    { label: '경찰 필기', d: dd(police) },
-    { label: '지텔프', d: dd(st.gtelpExamDate) },
-    { label: '한국사', d: dd(kh) },
-  ].filter((x) => x.d != null && x.d >= 0)
+  const gt = st.exams.find((g) => g.exam_type === 'gtelp' && isOpenExam(g, today))
+  const chips = [{ label: '지텔프', d: dd(gt?.exam_date) }].filter((x) => x.d != null && x.d >= 0)
   const due = a.dueSkills.length + a.dueCards.length
   const timed = useMemo(() => timedBlocks(st.model), [st.model])
   return (
@@ -277,18 +295,6 @@ function ReadinessCard() {
       ) : (
         <p className="mt-3 text-xs text-zinc-500">모의고사를 두 번 이상 보면 영역별 추이가 그려져요.</p>
       )}
-      <ul className="mt-3 divide-y divide-zinc-100 text-sm dark:divide-zinc-800">
-        <li className="flex items-center gap-2 py-2">
-          <span className="flex-1">한국사능력검정 (심화 3급 이상)</span>
-          <Link to="/history" className="text-xs text-blue-600 underline dark:text-blue-400">
-            준비도 보기
-          </Link>
-        </li>
-        <li className="flex items-center gap-2 py-2">
-          <span className="flex-1">헌법 · 형사법 · 경찰학</span>
-          <span className="text-xs text-zinc-500">문제은행 연결 전 — 미측정</span>
-        </li>
-      </ul>
       {rows.length > 0 && <div className="mt-1 text-[11px] text-zinc-500">마지막 기록: {sectionLabel(rows[rows.length - 1])}</div>}
     </Card>
   )

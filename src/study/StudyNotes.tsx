@@ -92,9 +92,9 @@ export default function StudyNotes() {
         title="오답노트"
         sub="연습 문제 · 기존 문법 모의고사 · 회차 모의고사 오답을 한곳에 · 다시 맞히면 '해결됨'"
         action={
-          <Link to="/study" className="btn-ghost">
+          <Link to="/study/english" className="btn-ghost">
             <ArrowLeft size={16} />
-            학습 대시보드
+            영어 학습
           </Link>
         }
       />

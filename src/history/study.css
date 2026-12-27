@@ -1,0 +1,91 @@
+/* 공부 화면 전용 색과 부품 — 밝은 바탕 + 네이비 + 차분한 초록 (다크 모드는 따로 고른 값) */
+:root {
+  --st-bg: #f1f4f9;
+  --st-card: #ffffff;
+  --st-soft: #e8eef6;
+  --st-ink: #14233a;
+  --st-sub: #526178;
+  --st-line: #d5deea;
+  --st-navy: #17305a;
+  --st-navy2: #234275;
+  --st-on: #ffffff;
+  --st-on2: #bccbe3;
+  --st-go: #5cc49a; /* 네이비 위의 시작 버튼 */
+  --st-ongo: #0b2041;
+  --st-green: #2a7757; /* 흰 바탕의 초록 버튼·표시 */
+  --st-ongreen: #ffffff;
+  --st-learned: #3da37b; /* 진도 그래프: 배움 */
+  --st-mastered: #1c5b42; /* 진도 그래프: 숙달 */
+  --st-greenbg: #e0f1e9;
+  --st-greenink: #1c5b42;
+  --st-amber: #8a5200;
+  --st-amberbg: #fcf0d9;
+  --st-ambermark: #d9942b;
+  --st-red: #ac372b;
+  --st-redbg: #fbe7e4;
+  --st-blue: #2f5fa8;
+  --st-bluebg: #e4ecf8;
+}
+.dark {
+  --st-bg: #0c1626;
+  --st-card: #142238;
+  --st-soft: #1d2e49;
+  --st-ink: #e8eef7;
+  --st-sub: #a5b5cb;
+  --st-line: #283b58;
+  --st-navy: #1a3462;
+  --st-navy2: #274a83;
+  --st-on: #ffffff;
+  --st-on2: #bccde8;
+  --st-go: #5cc49a;
+  --st-ongo: #0b2041;
+  --st-green: #5bbd95;
+  --st-ongreen: #08170f;
+  --st-learned: #3f9170;
+  --st-mastered: #a3ecce;
+  --st-greenbg: #173a2e;
+  --st-greenink: #9ae0c1;
+  --st-amber: #ecb866;
+  --st-amberbg: #3a2c14;
+  --st-ambermark: #e0a245;
+  --st-red: #f2958a;
+  --st-redbg: #40201d;
+  --st-blue: #8fb6ee;
+  --st-bluebg: #1b3156;
+}
+
+/* 집중 화면(메뉴 숨김)에서 결과·안내처럼 일반 모양으로 보이는 페이지의 여백 */
+.st-focus > .st-page { padding: 1rem 1rem 3rem; }
+body.st-area, .dark body.st-area { background: var(--st-bg); color: var(--st-ink); word-break: keep-all; overflow-wrap: break-word; }
+
+/* 어두운 화면에서 위·아래 메뉴도 같은 남색 계열로 */
+.dark body.st-area .app-bar { background: var(--st-card); border-color: var(--st-line); }
+.dark body.st-area .card { background: var(--st-card); border-color: var(--st-line); }
+
+@layer components {
+  .st-panel { @apply rounded-2xl border p-4 sm:p-5; background: var(--st-card); border-color: var(--st-line); }
+  .st-h { @apply text-[17px] font-bold leading-snug tracking-tight; color: var(--st-ink); }
+  .st-sub { color: var(--st-sub); }
+  .st-body { @apply text-[17px] leading-[1.8]; color: var(--st-ink); word-break: keep-all; overflow-wrap: break-word; }
+
+  /* 버튼: 채운 초록 = 앞으로 가는 행동 하나, 나머지는 테두리 */
+  .st-btn { @apply inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border px-4 text-[15px] font-semibold transition-colors disabled:opacity-45; background: var(--st-card); border-color: var(--st-line); color: var(--st-ink); }
+  .st-btn:not(:disabled):hover { background: var(--st-soft); }
+  .st-btn-main { @apply inline-flex min-h-[52px] items-center justify-center gap-2 rounded-xl px-5 text-[17px] font-bold transition-opacity disabled:opacity-45; background: var(--st-green); color: var(--st-ongreen); }
+  .st-btn-main:not(:disabled):hover { opacity: 0.92; }
+  .st-link { @apply inline-flex min-h-[44px] items-center gap-1 text-[15px] font-semibold underline-offset-4 hover:underline; color: var(--st-green); }
+  .st-tag { @apply inline-flex items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-0.5 text-[13px] font-semibold; background: var(--st-soft); color: var(--st-sub); }
+  .st-tag-green { background: var(--st-greenbg); color: var(--st-greenink); }
+  .st-tag-amber { background: var(--st-amberbg); color: var(--st-amber); }
+  .st-tag-red { background: var(--st-redbg); color: var(--st-red); }
+  .st-tag-blue { background: var(--st-bluebg); color: var(--st-blue); }
+  .st-input { @apply mt-1 h-12 w-full rounded-xl border px-3 text-[16px] outline-none; background: var(--st-card); border-color: var(--st-line); color: var(--st-ink); }
+  .st-row { @apply flex min-h-[52px] w-full items-center gap-3 border-t py-2.5 text-left first:border-t-0; border-color: var(--st-line); }
+}
+.st-area :focus-visible { outline: 3px solid var(--st-green); outline-offset: 2px; border-radius: 10px; }
+.st-hero :focus-visible { outline-color: #ffffff; }
+.st-area details > summary { list-style: none; cursor: pointer; }
+.st-area details > summary::-webkit-details-marker { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  .st-area *, .st-area *::before, .st-area *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
+}

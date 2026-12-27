@@ -30,7 +30,7 @@ export default function MockHome() {
       <PageTitle
         title="G-TELP 실전 모의고사"
         sub="회차별 · 문법 26문항 + 독해 4지문 28문항 · 시간 제한 · 제출 후 일괄 채점"
-        action={<Link to="/study" className="btn-ghost"><ArrowLeft size={16} />공부 탭</Link>}
+        action={<Link to="/study/english" className="btn-ghost"><ArrowLeft size={16} />영어 학습</Link>}
       />
       <RoundsSection />
       <MockHistoryCard />

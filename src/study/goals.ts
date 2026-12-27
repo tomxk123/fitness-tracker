@@ -145,7 +145,7 @@ export const AREA_LABEL: Record<Area, string> = { grammar: '문법', listening: 
 
 export const isOpenExam = (g: StudyExam, today: string) => g.prep_status !== 'taken' && g.prep_status !== 'cancelled' && g.exam_date >= today
 
-/** 완료되지 않은 미래 시험 중 가장 가까운 시험 (같은 날이면 중요도 높은 시험) */
+/** 완료되지 않은 미래의 지텔프 시험 중 가장 가까운 시험 (같은 날이면 중요도 높은 시험) — 다른 과목은 각자의 계획기를 씀 */
 export function activeExam(exams: StudyExam[], today: string): StudyExam | null {
-  return [...exams].filter((g) => isOpenExam(g, today)).sort((a, b) => a.exam_date.localeCompare(b.exam_date) || b.priority - a.priority)[0] ?? null
+  return [...exams].filter((g) => g.exam_type === 'gtelp' && isOpenExam(g, today)).sort((a, b) => a.exam_date.localeCompare(b.exam_date) || b.priority - a.priority)[0] ?? null
 }
