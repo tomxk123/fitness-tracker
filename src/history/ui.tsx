@@ -36,7 +36,7 @@ const TABS = [
 ]
 export function StudyTabs() {
   return (
-    <nav aria-label="공부 메뉴" className="-mx-4 mb-4 overflow-x-auto border-b px-4" style={{ borderColor: 'var(--st-line)' }}>
+    <nav aria-label="공부 메뉴" className="st-slide -mx-4 mb-4 overflow-x-auto border-b px-4" style={{ borderColor: 'var(--st-line)' }}>
       <ul className="flex min-w-max gap-5">
         {TABS.map((t) => (
           <li key={t.to}>

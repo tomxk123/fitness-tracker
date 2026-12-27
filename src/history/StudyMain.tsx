@@ -112,7 +112,7 @@ function Main() {
             <div>
               <p className="text-[15px]" style={{ color: 'var(--st-on2)' }}>
                 한국사 심화 {goal.exam_round ?? ''}
-                {goal.exam_date ? `, ${md(goal.exam_date)} ${weekdayKo(goal.exam_date)}요일` : ''}
+                {goal.exam_date ? `, ${md(goal.exam_date)}(${weekdayKo(goal.exam_date)})` : ''}
               </p>
               <h1 className="text-[46px] font-extrabold leading-none tracking-tight">{daysLeft == null ? '시험일 미정' : daysLeft === 0 ? '오늘 시험' : `D-${daysLeft}`}</h1>
             </div>

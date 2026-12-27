@@ -62,8 +62,8 @@ function ArchiveNotice() {
   const e = useEnglishStatus()
   if (e.loading || !e.archived) return null
   return (
-    <section className="card flex flex-wrap items-center gap-3 p-4 text-sm">
-      <p className="min-w-0 flex-1 leading-relaxed">
+    <section className="card flex flex-col gap-3 p-4 text-sm sm:flex-row sm:items-center">
+      <p className="min-w-0 leading-relaxed sm:flex-1">
         <b>응시 완료로 보관 중이에요.</b> 문제, 오답, 모의고사, 학습 기록은 모두 남아 있고 여기서 언제든 다시 풀 수 있어요.
       </p>
       <Link to="/study/subjects" className="btn-outline shrink-0">

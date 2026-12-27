@@ -43,7 +43,7 @@ export default function TimelinePage() {
   return (
     <div className="mx-auto max-w-3xl">
       <StudyTabs />
-      <div className="-mx-4 mb-4 overflow-x-auto px-4">
+      <div className="st-slide -mx-4 mb-4 overflow-x-auto px-4">
         <div className="flex min-w-max gap-2" role="tablist" aria-label="시대">
           {KH_STEPS.slice(0, 9).map((s) => (
             <button key={s.step} role="tab" aria-selected={s.step === step} onClick={() => set(s.step)} className="min-h-[44px] rounded-full border-2 px-4 text-[15px]" style={s.step === step ? { background: 'var(--st-navy)', borderColor: 'var(--st-navy)', color: 'var(--st-on)', fontWeight: 700 } : { borderColor: 'var(--st-line)', background: 'var(--st-card)' }}>
