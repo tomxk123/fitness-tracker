@@ -168,7 +168,7 @@ kh_mock_rounds에 회차 1행(round_key 'gpt-01'처럼, title '실전 모의고�
 한국사능력검정시험 심화 실전 모의고사 1회분(50문항, 80분, 100점)을 만들어서 Supabase 프로젝트 fitness-tracker(toseliqoagxelfdbveoy)에 등록해 줘.
 
 [회차] round_key는 'gpt-01' (이미 있으면 다음 번호), title은 '실전 모의고사 1회'
-[참고] 지금 51단원 중 4단원을 배웠고 등록된 개념은 0개야. 배우지 않은 시대도 실제 시험처럼 빠짐없이 넣어 줘.
+[참고] 지금 51단원 중 4단원을 배웠고 등록된 개념은 15개야. 배우지 않은 시대도 실제 시험처럼 빠짐없이 넣어 줘.
 [먼저 확인] select unit_key, step, title from kh_curriculum; 과 select concept_key, unit_key, title from kh_concepts;
 
 [모의고사 규칙]
