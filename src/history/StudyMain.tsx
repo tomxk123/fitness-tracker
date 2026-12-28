@@ -1,22 +1,23 @@
 // 공부 탭 첫 화면 — 3초 안에 오늘 할 일을 알고 바로 시작
-// 순서: 시험까지 남은 날·목표 → 시작 버튼 → 오늘 할 공부 → 진도 → 복습·약점 → 모의고사 → 이번 주
+// 휴대폰 첫 화면: 시험까지 남은 날 · 전 범위 진도 · 시작 버튼 · 내 실력(외운 개념, 확신·찍음) · 1회독 예상일 · 복습 예정 · 약한 곳 · 예상 점수
+// 그 아래: 오늘 할 공부 → 진도 계획 → 복습·약점 → 모의고사 → 이번 주
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { Check, ChevronDown, ChevronRight, Copy, Play } from 'lucide-react'
 import { cx } from '../components/ui'
-import { diffDays, parseYMD, weekdayKo } from '../lib/date'
+import { addDays, diffDays, parseYMD, weekdayKo } from '../lib/date'
 import { useStudyDays, StudyCheckCard } from '../subjects/StudyCheck'
 import { streakOf, thisWeek } from '../subjects/studyDays'
-import { EXAM_APPLY, EXAM_SITE, MINUTE_LABEL, MINUTE_MODES, UNIT_DEF_MAP } from './curriculum'
-import { buildDailyPrompt, buildUnitPrompt } from './gptPrompt'
-import { STATUS_LABEL, UNIT_STATUS_LABEL, dueForecast, type UnitStatus } from './model'
-import { examEstimate, gradeName, submitted } from './mock'
-import { defaultMinutes, firstUnitOf, nearestMode, planMinutes, planRows, replan } from './plan'
+import { EXAM_APPLY, EXAM_SITE, MINUTE_LABEL, MINUTE_MODES, STEP_MAP, UNIT_DEF_MAP } from './curriculum'
+import { buildDailyPrompt, buildNeedPrompt } from './gptPrompt'
+import { STATUS_LABEL, dueForecast, type HistoryModel } from './model'
+import { EST_ROUNDS, countedMocks, examEstimate, submitted } from './mock'
+import { FINAL_DAYS, LEARN_END, PART_LABEL, PHASE_LABEL, defaultMinutes, firstNewOf, nearestMode, partMinutes, planMinutes, planRows, replan, weakSteps, type Pace } from './plan'
 import { ScoreTrend } from './ScoreTrend'
 import { SetupCard } from './SetupCard'
 import { useTodayPlan } from './useTodayPlan'
 import { openSession, useHistory } from './useHistory'
-import { EraRuler, LoadingPage, Meter, Panel, PanelHead, Problem, SaveLine } from './ui'
+import { EraRuler, LoadingPage, Meter, Panel, PanelHead, Problem, SaveLine, SkillBar } from './ui'
 import { useCopy } from './useCopy'
 
 const md = (d: string) => {
@@ -70,15 +71,18 @@ function Main() {
       /* 무시 */
     }
   }
-  const { plan, pace, advice } = useTodayPlan(minutes)
+  const { plan, pace, advice, mix } = useTodayPlan(minutes)
   const title = (k: string) => model.unitMap.get(k)?.title ?? UNIT_DEF_MAP.get(k)?.title ?? k
+  const concept = (k: string) => h.catalog.conceptMap.get(k)?.title ?? ''
   const shown = open ? open.plan : plan
-  const rows = useMemo(() => planRows(shown, title), [shown, model]) // eslint-disable-line react-hooks/exhaustive-deps
+  const rows = useMemo(() => planRows(shown, title, concept), [shown, model]) // eslint-disable-line react-hooks/exhaustive-deps
   const doneRows = open ? rows.filter((r) => r.to < open.state.idx).length : 0
-  const leftMin = open ? open.plan.slice(open.state.idx).reduce((a, p) => a + p.minutes, 0) : planMinutes(plan)
-  const est = examEstimate(h.mockAttempts, today)
-  const first = firstUnitOf(open ? open.plan.slice(open.state.idx) : plan)
-  const nextKey = first?.key ?? model.nextUnit?.key ?? null
+  const leftMin = planMinutes(open ? open.plan.slice(open.state.idx) : plan)
+  const first = firstNewOf(open ? open.plan.slice(open.state.idx) : plan)
+  const nextKey = first?.unit ?? model.nextUnit?.key ?? null
+  const lessonsLeft = (open ? open.plan.slice(open.state.idx) : plan).filter((p) => p.kind === 'learn')
+  const newN = lessonsLeft.filter((p) => !('again' in p && p.again)).length
+  const againN = lessonsLeft.length - newN
   const daysLeft = goal.exam_date ? diffDays(goal.exam_date, today) : null
 
   // 시작 버튼을 누르면 바로 열리게 학습 화면을 미리 받아 둠
@@ -93,57 +97,50 @@ function Main() {
 
   const changeOpen = open && minutes !== nearestMode(open.minutes)
   const start = () => nav(open ? '/history/today' : `/history/today?start=1&m=${minutes}`)
-  const reviewQ = shown.flatMap((p) => (p.kind === 'quiz' && p.mode === 'review' ? p.questions : []))
-  const reviewN = new Set(reviewQ.map((k) => h.catalog.qmap.get(k)?.concept_key).filter(Boolean)).size
-  const reviewMock = reviewQ.filter((k) => k.startsWith('mock_')).length
-  const reviewNote = [reviewN && reviewN < model.due.length ? `급한 개념 ${reviewN}개` : '', reviewMock ? `모의고사 오답 ${reviewMock}문제` : ''].filter(Boolean)
-  const facts: { label: string; value: string; note?: string; to?: string }[] = [
-    { label: '오늘의 복습', value: `${model.due.length}개 개념`, note: reviewNote.length ? `이번 학습에는 ${reviewNote.join(', ')}` : undefined, to: '/history/notes' },
-    { label: first?.preview ? '다음 학습 (예습)' : '다음 학습', value: nextKey ? title(nextKey) : '새 단원 없음', to: nextKey ? `/history/unit/${nextKey}` : undefined },
-  ]
+  const parts = partMinutes(shown)
+  const total = model.units.length
 
   return (
     <div className="lg:grid lg:grid-cols-[minmax(0,1fr)_24rem] lg:items-start lg:gap-6">
       <div className="space-y-4">
         <SaveLine />
-        {/* ① ② 시험 · 시작 */}
-        <section className="st-hero -mx-4 -mt-4 px-5 pb-6 pt-5 sm:mx-0 sm:mt-0 sm:rounded-3xl sm:px-7 sm:pt-6" style={{ background: 'var(--st-navy)', color: 'var(--st-on)' }}>
+        {/* 시험 · 진도 · 시작 */}
+        <section className="st-hero -mx-4 -mt-4 px-5 pb-5 pt-4 sm:mx-0 sm:mt-0 sm:rounded-3xl sm:px-7 sm:pt-6" style={{ background: 'var(--st-navy)', color: 'var(--st-on)' }}>
           <div className="flex items-end justify-between gap-3">
-            <div>
-              <p className="text-[15px]" style={{ color: 'var(--st-on2)' }}>
-                한국사 심화 {goal.exam_round ?? ''}
-                {goal.exam_date ? `, ${md(goal.exam_date)}(${weekdayKo(goal.exam_date)})` : ''}
-              </p>
-              <h1 className="text-[46px] font-extrabold leading-none tracking-tight">{daysLeft == null ? '시험일 미정' : daysLeft === 0 ? '오늘 시험' : `D-${daysLeft}`}</h1>
-            </div>
-            <div className="pb-0.5 text-right">
-              <p className="whitespace-nowrap text-[20px] font-bold leading-tight">목표 {goal.target_score}점</p>
-              <p className="whitespace-nowrap text-[14px]" style={{ color: 'var(--st-on2)' }}>
-                합격선 60점
-              </p>
-            </div>
+            <h1 className={cx('whitespace-nowrap font-extrabold leading-none tracking-tight', daysLeft ? 'text-[46px]' : 'text-[34px]')}>{daysLeft == null ? '시험일 미정' : daysLeft === 0 ? '오늘 시험' : `D-${daysLeft}`}</h1>
+            <p className="pb-0.5 text-right text-[14px] leading-snug" style={{ color: 'var(--st-on2)' }}>
+              한국사 심화 {goal.exam_round ?? ''}
+              <span className="block text-[16px] font-bold" style={{ color: 'var(--st-on)' }}>
+                {goal.exam_date ? `${md(goal.exam_date)}(${weekdayKo(goal.exam_date)}), ` : ''}목표 {goal.target_score}점
+              </span>
+            </p>
           </div>
-          <Link to="/history/roadmap" className="mt-5 block" aria-label="시대 로드맵 열기">
+          <Link to="/history/roadmap" className="mt-4 block" aria-label="시대 로드맵 열기">
+            <p className="mb-2 flex items-baseline justify-between text-[15px]">
+              <span>전체 진도</span>
+              <span className="font-bold tabular-nums">
+                {model.learnedUnits} / {total}단원, {Math.round((model.learnedUnits / Math.max(1, total)) * 100)}%
+              </span>
+            </p>
             <EraRuler units={model.units} currentKey={nextKey} />
           </Link>
           {daysLeft === 0 ? (
             <p className="mt-5 text-[17px] leading-relaxed">오늘은 새로 외우지 말고 신분증과 수험표를 챙기세요. 시험장까지 가는 동안 핵심 요약만 가볍게 보면 충분해요.</p>
           ) : null}
-          <button onClick={start} disabled={!open && !plan.length} className="mt-5 flex min-h-[64px] w-full items-center gap-3 rounded-2xl px-5 text-left transition-opacity hover:opacity-95 disabled:opacity-50" style={{ background: 'var(--st-go)', color: 'var(--st-ongo)' }}>
+          <button onClick={start} disabled={!open && !plan.length} className="mt-4 flex min-h-[64px] w-full items-center gap-3 rounded-2xl px-5 text-left transition-opacity hover:opacity-95 disabled:opacity-50" style={{ background: 'var(--st-go)', color: 'var(--st-ongo)' }}>
             <Play size={24} fill="currentColor" className="shrink-0" />
             <span className="flex-1 whitespace-nowrap text-[19px] font-extrabold tracking-tight min-[350px]:text-[21px]">{open ? '이어서 학습하기' : daysLeft === 0 ? '핵심 요약 보기' : doneToday ? '조금 더 공부하기' : '오늘의 학습 시작'}</span>
             <span className="text-[18px] font-bold tabular-nums">{open ? `${doneRows}/${rows.length}단계` : `${minutes}분`}</span>
           </button>
-          <div id="time" className="mt-3 grid grid-cols-3 gap-1.5 min-[350px]:grid-cols-6" role="radiogroup" aria-label="학습 시간">
+          <div id="time" className="mt-2.5 grid grid-cols-4 gap-1.5 min-[350px]:grid-cols-7" role="radiogroup" aria-label="학습 시간">
             {MINUTE_MODES.map((m) => (
-              <button key={m} role="radio" aria-checked={minutes === m} onClick={() => pick(m)} className="min-h-[46px] rounded-xl text-[15px] font-semibold tabular-nums tracking-tight" style={minutes === m ? { background: 'var(--st-on)', color: 'var(--st-navy)' } : { background: 'rgba(255,255,255,.12)', color: 'var(--st-on)' }}>
+              <button key={m} role="radio" aria-checked={minutes === m} onClick={() => pick(m)} className="min-h-[44px] rounded-xl text-[15px] font-semibold tabular-nums tracking-tight" style={minutes === m ? { background: 'var(--st-on)', color: 'var(--st-navy)' } : { background: 'rgba(255,255,255,.12)', color: 'var(--st-on)' }}>
                 {m}분
               </button>
             ))}
           </div>
-          <p className="mt-2 text-[14px]" style={{ color: 'var(--st-on2)' }}>
-            {daysLeft === 0 ? '중요한 단원과 약한 단원부터' : `${MINUTE_LABEL[minutes]} 학습`}
-            {open ? `, 남은 분량 약 ${leftMin}분` : plan.length ? (leftMin < minutes * 0.75 ? `. 지금 등록된 자료로는 약 ${leftMin}분이면 끝나요` : `, 내 속도로 약 ${leftMin}분`) : ''}
+          <p className="mt-2 text-[14px] leading-snug" style={{ color: 'var(--st-on2)' }}>
+            {daysLeft === 0 ? '중요한 단원과 약한 단원부터' : [open ? `남은 분량 약 ${leftMin}분` : '', newN ? `새 개념 ${newN}개` : '', againN ? `다시 배우는 개념 ${againN}개` : '', !newN && !againN && !open ? (minutes <= 15 || pace.phase === 'learn' || pace.phase === 'free' ? `${MINUTE_LABEL[minutes]} 학습, 복습 위주` : PHASE_LABEL[pace.phase]) : ''].filter(Boolean).join(', ')}
           </p>
           {changeOpen && (
             <button
@@ -160,31 +157,32 @@ function Main() {
         </section>
 
         <ApplyNotice examDate={goal.exam_date} today={today} when="open" />
+        <AbilityPanel pace={pace} />
 
-        {/* ③ 오늘 할 공부 + 한눈에 보는 현황 */}
+        {/* 오늘 할 공부 */}
         <Panel>
           {doneToday && !open && (
-            <p className="mb-2 flex items-center gap-2 text-[16px] font-bold" style={{ color: 'var(--st-green)' }}>
+            <p className="mb-3 flex items-center gap-2 text-[16px] font-bold" style={{ color: 'var(--st-green)' }}>
               <Check size={20} strokeWidth={3} /> 오늘 학습을 마쳤어요
               <Link to="/history/today" className="ml-auto text-[15px] font-semibold underline">
                 결과 보기
               </Link>
             </p>
           )}
-          <div>
-            {facts.map((f) => (
-              <Fact key={f.label} {...f} />
-            ))}
-            <Fact label="전체 진도" value={`${model.learnedUnits} / ${model.units.length}단원`} to="/history/roadmap" />
-            <Fact label="기초 학습 정답률" value={model.basic.pct != null ? `${model.basic.pct}%` : '기록 없음'} note={model.basic.n ? `쉬운 기초 문제 ${model.basic.n}개 기준` : undefined} />
-            <Fact label="실전 예상 점수" value={est ? `${est.score}점` : '측정 전'} note={est ? (est.n > 1 ? `최근 모의고사 ${est.n}회 평균 (${est.min}~${est.max}점), ${gradeName(est.score)} 수준` : '모의고사 1회 결과') : '50문항 모의고사를 보면 나와요'} to="/history/mock" />
-          </div>
-          <details className="group mt-1 border-t pt-1" style={{ borderColor: 'var(--st-line)' }}>
+          <PanelHead title={doneToday && !open ? '더 하고 싶다면' : '오늘 할 공부'} right={<span className="st-sub text-[15px] tabular-nums">약 {planMinutes(shown)}분</span>} />
+          <p className="text-[16px] leading-relaxed">
+            {(Object.keys(PART_LABEL) as (keyof typeof PART_LABEL)[])
+              .filter((k) => parts[k] > 0)
+              .map((k) => `${PART_LABEL[k]} ${parts[k]}분`)
+              .join(', ') || '지금 새로 풀 학습이 없어요'}
+          </p>
+          {mix.why && !open && <p className="st-sub mt-1 text-[15px] leading-relaxed">{mix.why}</p>}
+          {/* 배운 개념이 적은 초반처럼 풀 거리가 모자라면 억지로 채우지 않고 일찍 마침 */}
+          {!open && !doneToday && minutes >= 30 && plan.length > 0 && planMinutes(plan) < minutes * 0.88 && <p className="st-sub mt-1 text-[15px] leading-relaxed">지금 필요한 분량은 여기까지예요. 같은 문제를 되풀이해서 {minutes}분을 채우지는 않아요.</p>}
+          <details className="group mt-2 border-t pt-1" style={{ borderColor: 'var(--st-line)' }}>
             <summary className="flex min-h-[48px] items-center gap-2 text-[16px] font-semibold">
-              오늘 순서
-              <span className="st-sub text-[15px] font-normal">
-                {rows.length}단계, 약 {planMinutes(shown)}분
-              </span>
+              순서 보기
+              <span className="st-sub text-[15px] font-normal">{rows.length}단계</span>
               <ChevronDown size={18} className="ml-auto transition-transform group-open:rotate-180" style={{ color: 'var(--st-sub)' }} />
             </summary>
             <ol className="pb-1">
@@ -214,7 +212,7 @@ function Main() {
         </Panel>
 
         <ApplyNotice examDate={goal.exam_date} today={today} when="soon" />
-        <MaterialNotice open={!!open} />
+        <GptSetup />
       </div>
 
       <div className="mt-4 space-y-4 lg:mt-0">
@@ -228,25 +226,63 @@ function Main() {
   )
 }
 
-function Fact({ label, value, note, to }: { label: string; value: string; note?: string; to?: string }) {
-  const body = (
-    <>
-      <span className="min-w-0 flex-1 text-[16px]">
-        {label}
-        {note && <span className="st-sub block text-[14px] leading-snug">{note}</span>}
-      </span>
-      <span className="max-w-[58%] text-right text-[18px] font-bold leading-snug">{value}</span>
-      {to && <ChevronRight size={18} className="shrink-0" style={{ color: 'var(--st-sub)' }} aria-hidden />}
-    </>
-  )
-  return to ? (
-    <Link to={to} className="st-row">
-      {body}
-    </Link>
-  ) : (
-    <div className="st-row pr-[26px]">{body}</div>
+/** 약한 시대와 그 안의 약한 개념 */
+function weakSpot(model: HistoryModel): { era: string; names: string[] } | null {
+  const era = weakSteps(model).find((x) => x.weak > 0 || (x.n >= 2 && x.rate >= 0.5))
+  if (!era) return null
+  const shaky = model.list.filter((m) => m.c.step === era.step && (m.weak || m.verify)).sort((a, b) => Number(b.weak) - Number(a.weak) || a.mastery - b.mastery)
+  return { era: STEP_MAP.get(era.step)?.short ?? '', names: shaky.slice(0, 2).map((m) => m.c.title) }
+}
+
+/** 내 실력: 정답률이 아니라 정말 아는 것 */
+function AbilityPanel({ pace }: { pace: Pace }) {
+  const h = useHistory()
+  const { model, today } = h
+  const est = examEstimate(h.mockAttempts, today)
+  const counted = countedMocks(h.mockAttempts, today).length
+  const week = dueForecast(model).reduce((a, d) => a + d.n, 0)
+  const spot = weakSpot(model)
+  const late = pace.targetOn && pace.finishOn ? diffDays(pace.finishOn, pace.targetOn) : 0
+  const cells: { label: string; value: string; note: string; to: string }[] = [
+    {
+      label: '1회독 예상 완료',
+      value: !pace.conceptsLeft ? '마쳤어요' : pace.actualOn ? md(pace.actualOn) : pace.finishOn ? md(pace.finishOn) : '시험일 뒤',
+      note: !pace.conceptsLeft ? '이제 실전 훈련이에요' : pace.actualOn ? '최근 일주일 속도 기준' : !pace.targetOn ? '매일 하루 몫을 채울 때' : late > 0 ? `목표보다 ${late}일 늦어요` : late < 0 ? `목표보다 ${-late}일 빨라요` : '목표일에 딱 맞아요',
+      to: '/history/roadmap',
+    },
+    { label: '복습 예정', value: `오늘 ${model.due.length}개`, note: `7일 동안 ${week}개`, to: '/history/notes' },
+    { label: '약한 곳', value: spot ? spot.era : model.studied ? '없음' : '아직 몰라요', note: spot?.names[0] ? short(spot.names[0]) : '틀린 개념이 여기에 보여요', to: '/history/notes' },
+    { label: '실전 예상 점수', value: est ? `${est.score}점` : '측정 전', note: est ? `최근 ${est.n}회 평균, 찍은 답 빼면 ${est.sure}점` : `50문항 시험 ${counted}/${EST_ROUNDS}회`, to: '/history/mock' },
+  ]
+  return (
+    <Panel className="!pb-2">
+      <div className="flex items-baseline justify-between gap-3">
+        <h2 className="st-h">외운 개념</h2>
+        <p className="tabular-nums">
+          <b className="text-[26px] font-extrabold leading-none tracking-tight">{model.memorized}</b>
+          <span className="st-sub text-[16px]"> / {pace.concepts}개</span>
+        </p>
+      </div>
+      <div className="mt-2.5">
+        {model.skill.n ? <SkillBar skill={model.skill} big /> : <p className="st-sub text-[15px] leading-relaxed">문제를 풀 때 확신도를 고르면 정말 아는 문제와 찍은 문제를 나눠서 보여 드려요.</p>}
+      </div>
+      <div className="mt-2.5 grid grid-cols-2 border-t" style={{ borderColor: 'var(--st-line)' }}>
+        {cells.map((c, i) => (
+          <Link key={c.label} to={c.to} className={cx('min-w-0 py-2.5', i % 2 ? 'border-l pl-4' : 'pr-4', i >= 2 && 'border-t')} style={{ borderColor: 'var(--st-line)' }}>
+            <span className="st-sub block text-[14px]">{c.label}</span>
+            <span className="block truncate text-[19px] font-bold leading-snug tabular-nums">{c.value}</span>
+            <span className="st-sub block truncate text-[14px] leading-snug">{c.note}</span>
+          </Link>
+        ))}
+      </div>
+      <p className="st-sub border-t py-2.5 text-[13px] leading-relaxed" style={{ borderColor: 'var(--st-line)' }}>
+        외운 개념은 배운 날이 아닌 날에도 확신하고 맞힌 개념이에요.{model.skill.n ? ` 막대는 최근 ${model.skill.n}문제 기준이에요.` : ''}
+      </p>
+    </Panel>
   )
 }
+/** 좁은 칸에 쓸 짧은 제목: '신석기 시대의 생활 — 농경과 정착' → '신석기 시대의 생활' */
+const short = (t: string) => t.split(/ — |: /)[0]
 
 /** 원서 접수 안내 — 접수 3주 전부터는 아래쪽에, 접수 기간에는 시작 버튼 바로 아래에 */
 function ApplyNotice({ examDate, today, when }: { examDate: string | null; today: string; when: 'open' | 'soon' }) {
@@ -287,47 +323,52 @@ function ApplyNotice({ examDate, today, when }: { examDate: string | null; today
   )
 }
 
-/** 자료가 모자랄 때만: 공부는 계속할 수 있고, 요청문 한 번이면 채워짐 */
-function MaterialNotice({ open }: { open: boolean }) {
-  const h = useHistory()
-  const { copied, copy } = useCopy()
-  const ready = h.model.readyUnits.length
-  if (ready >= 2 || open) return null
-  return (
-    <Panel>
-      <PanelHead title={ready ? '다음에 배울 자료가 1단원 남았어요' : '다음 단원 자료를 기다리는 중이에요'} />
-      <p className="st-sub text-[15px] leading-relaxed">
-        {ready ? '끊기지 않게 미리 채워 두세요.' : '그동안은 사이트에 들어 있는 핵심 요약으로 예습해요. ChatGPT에 요청문을 보내면 이야기와 문제가 바로 채워져요.'}
-      </p>
-      <div className="mt-3 flex flex-wrap gap-2">
-        <button className="st-btn" onClick={() => copy('unit', buildUnitPrompt(h.catalog, h.model, h.today, 3))}>
-          <Copy size={17} /> {copied === 'unit' ? '복사했어요. ChatGPT에 붙여 넣으세요' : 'ChatGPT 요청문 복사'}
-        </button>
-      </div>
-    </Panel>
-  )
-}
-
-function ProgressPanel({ pace }: { pace: ReturnType<typeof useTodayPlan>['pace'] }) {
-  const { model, minutesOf } = useHistory()
+/** 시험까지 세 구간과 오늘의 몫 */
+function ProgressPanel({ pace }: { pace: Pace }) {
+  const { model, minutesOf, goal, today } = useHistory()
   const total = model.units.length
-  const counts = model.units.reduce<Record<UnitStatus, number>>((a, u) => ({ ...a, [u.status]: a[u.status] + 1 }), { done: 0, review: 0, learning: 0, todo: 0, preparing: 0 })
+  const exam = goal.exam_date
+  const stages = exam
+    ? [
+        { key: 'learn', label: '전 범위 1회독', to: addDays(exam, -LEARN_END) },
+        { key: 'drill', label: '기출과 시대별 혼합', to: addDays(exam, -(FINAL_DAYS + 1)) },
+        { key: 'final', label: '실전 모의고사와 약점', to: addDays(exam, -1) },
+      ]
+    : []
+  const at = stages.findIndex((x) => today <= x.to)
+  const slash = (d: string) => `${Number(d.slice(5, 7))}/${Number(d.slice(8))}`
   return (
     <Panel>
-      <PanelHead title="전체 커리큘럼 진도" right={<Link to="/history/roadmap" className="st-link min-h-0">로드맵</Link>} />
+      <PanelHead title="시험까지의 계획" right={<Link to="/history/roadmap" className="st-link min-h-0">로드맵</Link>} />
+      {stages.length > 0 && (
+        <ol className="mb-4">
+          {stages.map((x, i) => {
+            const from = i ? addDays(stages[i - 1].to, 1) : null
+            return (
+              <li key={x.key} className="flex items-center gap-3 py-1.5 text-[16px]" aria-current={i === at ? 'step' : undefined}>
+                <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full" style={i < at ? { background: 'var(--st-green)', color: 'var(--st-ongreen)' } : i === at ? { boxShadow: 'inset 0 0 0 7px var(--st-green)' } : { boxShadow: 'inset 0 0 0 2px var(--st-line)' }} aria-hidden>
+                  {i < at && <Check size={15} strokeWidth={3.4} />}
+                </span>
+                <span className={cx('min-w-0 flex-1', i === at ? 'font-bold' : 'st-sub')}>{x.label}</span>
+                <span className="st-sub text-[15px] tabular-nums">{from ? `${slash(from)}~${slash(x.to)}` : `${slash(x.to)}까지`}</span>
+              </li>
+            )
+          })}
+        </ol>
+      )}
       <Meter
         className="h-3.5"
-        label={`전체 ${total}단원 중 배운 단원 ${model.learnedUnits}, 숙달한 단원 ${model.masteredUnits}`}
+        label={`전체 개념 ${pace.concepts}개 중 배운 개념 ${pace.conceptsDone}, 외운 개념 ${model.memorized}`}
         parts={[
-          { value: model.masteredUnits / total, color: 'var(--st-mastered)' },
-          { value: (model.learnedUnits - model.masteredUnits) / total, color: 'var(--st-learned)' },
+          { value: model.memorized / Math.max(1, pace.concepts), color: 'var(--st-mastered)' },
+          { value: Math.max(0, pace.conceptsDone - model.memorized) / Math.max(1, pace.concepts), color: 'var(--st-learned)' },
         ]}
       />
       <div className="mt-3 grid grid-cols-3 gap-2">
         {[
-          ['배운 단원', model.learnedUnits, 'var(--st-learned)'],
-          ['숙달한 단원', model.masteredUnits, 'var(--st-mastered)'],
-          ['남은 단원', total - model.learnedUnits, 'var(--st-soft)'],
+          ['외운 개념', model.memorized, 'var(--st-mastered)'],
+          ['배운 개념', pace.conceptsDone, 'var(--st-learned)'],
+          ['남은 개념', pace.conceptsLeft, 'var(--st-soft)'],
         ].map(([l, v, c]) => (
           <div key={l as string}>
             <p className="st-sub flex items-center gap-1.5 text-[14px]">
@@ -339,21 +380,16 @@ function ProgressPanel({ pace }: { pace: ReturnType<typeof useTodayPlan>['pace']
         ))}
       </div>
       <p className="st-sub mt-3 text-[15px] leading-relaxed">
-        {pace.phase === 'final'
-          ? '시험 일주일 전이라 새 단원 대신 복습과 심화 문제, 핵심 요약으로 마무리해요.'
-          : pace.remaining === 0
-            ? '모든 단원을 마쳤어요. 이제 복습과 실전 문제로 점수를 올려요.'
-            : pace.finishOn && pace.perDay != null
-              ? pace.behind
-                ? `평일 ${minutesOf.weekday}분, 주말 ${minutesOf.weekend}분으로는 시험 전에 다 배우기 빠듯해요. 하루 시간을 조금 늘리거나, 남은 단원은 핵심 요약으로 압축해서 볼게요.`
-                : `하루 평균 ${pace.perDay.toFixed(1)}단원씩, ${md(pace.finishOn)}까지 모두 배우고 ${pace.reserve}일 동안 총정리해요. 하루 쉬어도 밀리지 않게 매일 다시 나눠요.`
-              : '시험일을 정하면 하루 분량을 나눠 드려요.'}
+        {!pace.conceptsLeft
+          ? '전 범위를 한 번 다 배웠어요. 이제 복습과 실전 문제로 점수를 올려요.'
+          : pace.phase === 'free'
+            ? '시험일을 정하면 하루 분량을 나눠 드려요.'
+            : pace.behind
+              ? `평일 ${minutesOf.weekday}분, 주말 ${minutesOf.weekend}분으로는 ${pace.targetOn ? md(pace.targetOn) : '목표일'}까지 빠듯해요. 새 개념 비중을 높이고 개념마다 핵심만 빠르게 나가요. 하루 10분만 더하면 한결 여유로워져요.`
+              : `오늘 몫은 새 개념 ${pace.quota}개예요${pace.newToday ? `. 지금까지 ${pace.newToday}개를 배웠어요` : ''}. 하루 쉬어도 남은 날에 자동으로 다시 나눠요.`}
       </p>
       <p className="st-sub mt-2 text-[14px]">
-        {(Object.keys(counts) as UnitStatus[])
-          .filter((k) => counts[k] > 0)
-          .map((k) => `${UNIT_STATUS_LABEL[k]} ${counts[k]}`)
-          .join(', ')}
+        {total}단원 중 {model.learnedUnits}단원을 마쳤고, 그중 {model.masteredUnits}단원을 숙달했어요.
       </p>
     </Panel>
   )
@@ -364,6 +400,7 @@ function ReviewPanel() {
   const fc = dueForecast(model)
   const max = Math.max(1, ...fc.map((d) => d.n))
   const weak = model.weak.slice(0, 3)
+  const mix = model.mixups[0]
   const any = fc.some((d) => d.n > 0)
   return (
     <Panel>
@@ -383,6 +420,14 @@ function ReviewPanel() {
         </div>
       ) : (
         <p className="st-sub text-[15px] leading-relaxed">첫 단원을 배우면 잊을 때쯤 다시 볼 복습이 여기에 잡혀요.</p>
+      )}
+      {mix && (
+        <p className="mt-4 rounded-xl px-4 py-3 text-[15px] leading-relaxed" style={{ background: 'var(--st-bluebg)', color: 'var(--st-blue)' }}>
+          <b>
+            {mix.a}, {mix.b}
+          </b>
+          <span className="block">바꿔 고른 적이 있어서 다음 학습에서 나란히 비교해요</span>
+        </p>
       )}
       {weak.length > 0 ? (
         <div className="mt-4 border-t pt-2" style={{ borderColor: 'var(--st-line)' }}>
@@ -424,10 +469,10 @@ function MockPanel({ advice }: { advice: ReturnType<typeof useTodayPlan>['advice
         </Link>
       ) : advice.due ? (
         <Link to="/history/mock" className="st-btn mt-3 w-full">
-          이번 주 모의고사 보러 가기
+          시험 보러 가기
         </Link>
       ) : advice.startOn ? (
-        <p className="st-sub mt-3 text-[15px]">{rows.length ? `다음 모의고사는 ${md(advice.startOn)}쯤이 좋아요.` : `진도가 쌓이는 ${md(advice.startOn)}부터 일주일에 한 번 보면 좋아요. 지금 실력이 궁금하면 언제든 볼 수 있어요.`}</p>
+        <p className="st-sub mt-3 text-[15px]">{rows.length ? `다음 시험은 ${md(advice.startOn)}부터가 좋아요.` : `전 범위를 한 번 배우는 ${md(advice.startOn)}부터 기출과 모의고사를 풀어요. 지금 실력이 궁금하면 언제든 볼 수 있어요.`}</p>
       ) : null}
     </Panel>
   )
@@ -461,6 +506,44 @@ function WeekPanel() {
   )
 }
 
+/** ChatGPT 보충 기준(16 SQL)을 아직 맞추지 않았을 때만: SQL 한 번 → 요청문 바꾸기 */
+function GptSetup() {
+  const h = useHistory()
+  const { copied, copy } = useCopy()
+  const [sql, setSql] = useState<string | null>(null)
+  const [show, setShow] = useState(false)
+  useEffect(() => {
+    if (!h.stockReady) import('../../supabase/16_kh_beginner.sql?raw').then((m) => setSql(m.default)).catch(() => {})
+  }, [h.stockReady])
+  if (h.stockReady) return null
+  return (
+    <Panel>
+      <PanelHead title="ChatGPT의 문제 보충을 새 기준에 맞춰 주세요" sub="학습은 지금도 그대로 할 수 있어요. 맞추고 나면 ChatGPT가 사료·유물 문제와 약한 개념에 집중해요" />
+      <ol className="space-y-3 text-[16px] leading-relaxed">
+        <li>
+          <b>1. SQL 한 번 실행</b>
+          <span className="st-sub block text-[15px]">Supabase의 SQL Editor에 붙여 넣거나 ChatGPT에 실행을 부탁하세요. 기존 문제와 기록은 지우거나 바꾸지 않아요.</span>
+          <button className="st-btn mt-2 w-full" disabled={!sql} onClick={async () => (await copy('sql16', sql ?? '')) || setShow(true)}>
+            <Copy size={17} /> {copied === 'sql16' ? '복사했어요' : 'SQL 복사'}
+          </button>
+          {show && sql && (
+            <pre className="mt-2 max-h-60 overflow-auto whitespace-pre rounded-xl p-3 text-[12px]" style={{ background: 'var(--st-soft)' }}>
+              {sql}
+            </pre>
+          )}
+        </li>
+        <li>
+          <b>2. 매일 요청문 바꾸기</b>
+          <span className="st-sub block text-[15px]">ChatGPT의 매일 오전 8시 예약 작업에 있는 글을 새 요청문으로 바꾸세요.</span>
+          <button className="st-btn mt-2 w-full" onClick={() => copy('daily16', buildDailyPrompt())}>
+            <Copy size={17} /> {copied === 'daily16' ? '복사했어요' : '매일 요청문 복사'}
+          </button>
+        </li>
+      </ol>
+    </Panel>
+  )
+}
+
 function MorePanel() {
   const h = useHistory()
   const { copied, copy } = useCopy()
@@ -489,19 +572,20 @@ function MorePanel() {
           <button className="st-btn w-full" onClick={() => copy('daily', buildDailyPrompt())}>
             <Copy size={17} /> {copied === 'daily' ? '복사했어요' : '매일 자동으로 문제 채우기'}
           </button>
-          <button className="st-btn w-full" onClick={() => copy('unit', buildUnitPrompt(h.catalog, model, h.today, 3))}>
-            <Copy size={17} /> {copied === 'unit' ? '복사했어요' : '다음 단원 3개 만들기'}
+          <button className="st-btn w-full" onClick={() => copy('need', buildNeedPrompt(model, h.today, (c) => h.stockReady || c.source !== 'site'))}>
+            <Copy size={17} /> {copied === 'need' ? '복사했어요' : '지금 약한 개념 문제 20개 만들기'}
           </button>
+          <span className="st-sub text-[14px] leading-relaxed">매일 요청문은 처음 한 번만 예약해 두면 돼요. 그날 만들 개념과 문제 수는 남은 날짜와 약점으로 자동 계산돼요.</span>
         </div>
         <div className="st-row !block">
           <p className="text-[16px] font-semibold">자세한 통계</p>
           <dl className="st-sub mt-1 space-y-1 text-[15px]">
             {(
               [
-                ['익힌 개념', `${model.studied}개 (숙달 ${model.mastered}개)`],
-                ['심화 수준 학습 문제', model.deep.pct != null ? `${model.deep.n}개 중 ${model.deep.correct}개 정답` : '아직 풀지 않음'],
-                ['등록된 자료', `${h.catalog.units.length}단원, 문제 ${h.catalog.questions.length}개`],
-                ['아직 안 푼 문제', `${model.list.reduce((a, m) => a + m.unseen[1] + m.unseen[2] + m.unseen[3] + m.unseen[4], 0)}개`],
+                ['공부한 개념', `${model.studied}개 (숙달 ${model.mastered}개)`],
+                ['기초 문제 정답률', model.basic.pct != null ? `${model.basic.pct}% (${model.basic.n}개)` : '기록 없음'],
+                ['실전 수준 학습 문제', model.deep.pct != null ? `${model.deep.n}개 중 ${model.deep.correct}개 정답` : '아직 풀지 않음'],
+                ['ChatGPT가 등록한 문제', `${h.catalog.questions.filter((q) => q.source !== 'builtin' && !q.question_key.startsWith('mock_')).length}개`],
               ] as const
             ).map(([k, v]) => (
               <div key={k} className="flex justify-between gap-3">

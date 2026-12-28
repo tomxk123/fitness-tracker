@@ -1,4 +1,4 @@
-// 한국사 데이터 읽기·쓰기 (kh_* 테이블). 새 열·테이블(15_kh_upgrade.sql)이 아직 없으면 그 부분만 빼고 동작
+// 한국사 데이터 읽기·쓰기 (kh_* 테이블). 새 열·테이블(15·16 SQL)이 아직 없으면 그 부분만 빼고 동작
 import { supabase } from '../lib/supabase'
 import { dbCheck } from '../lib/outbox'
 import type { ErrorCause } from '../learn/core'
@@ -9,7 +9,7 @@ import type { KhAttempt, KhMockAttempt, KhMockQuestion, KhMockRound, KhProgress,
  * 마지막으로 확인한 값을 기기에 적어 둠: 앱을 다시 켜자마자 밀린 답안을 보낼 때도 확신도·원인이 빠지지 않게
  */
 const CAPS_KEY = 'kh-db-caps'
-const NO_CAPS = { coachCols: false, weekend: false, mock: false, coachTable: false }
+const NO_CAPS = { coachCols: false, weekend: false, mock: false, coachTable: false, stock: false }
 export const caps = { ...NO_CAPS }
 try {
   const v = JSON.parse(localStorage.getItem(CAPS_KEY) ?? 'null')

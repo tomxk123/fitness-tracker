@@ -4,7 +4,7 @@ import { Link, NavLink } from 'react-router-dom'
 import { Check, CircleDashed, CloudOff, Loader2, RotateCw, Star, X } from 'lucide-react'
 import { cx } from '../components/ui'
 import { KH_STEPS } from './curriculum'
-import { UNIT_STATUS_LABEL, type UnitStatus, type UnitView } from './model'
+import { UNIT_STATUS_LABEL, type Skill, type UnitStatus, type UnitView } from './model'
 import { useHistory } from './useHistory'
 
 export function Panel({ children, className, id }: { children: ReactNode; className?: string; id?: string }) {
@@ -97,6 +97,35 @@ export function Meter({ parts, label, className }: { parts: { value: number; col
   return (
     <div role="img" aria-label={label} className={cx('flex h-2.5 w-full gap-[2px] overflow-hidden rounded-full', className)} style={{ background: 'var(--st-soft)' }}>
       {parts.map((p, i) => (p.value > 0 ? <span key={i} className="h-full" style={{ width: `${Math.min(100, p.value * 100)}%`, background: p.color }} /> : null))}
+    </div>
+  )
+}
+
+// ───────── 정답률과 실제 실력의 차이 ─────────
+/** 푼 문제를 넷으로: 확신 정답 · 헷갈린 정답 · 찍은 정답 · 오답 (무늬와 숫자로도 구별). big = 확신·찍음을 크게 */
+export function SkillBar({ skill: k, big }: { skill: Skill; big?: boolean }) {
+  const all = {
+    sure: { label: '확신 정답', n: k.sure, bg: 'var(--st-green)' },
+    unsure: { label: '헷갈린 정답', n: k.unsure, bg: 'var(--st-learned2)' },
+    guess: { label: '찍은 정답', n: k.guess, bg: 'repeating-linear-gradient(135deg, var(--st-ambermark) 0 4px, var(--st-amberbg) 4px 7px)' },
+    wrong: { label: '오답', n: k.wrong, bg: 'var(--st-red)' },
+  }
+  const bar = [all.sure, all.unsure, all.guess, all.wrong]
+  const pct = (n: number) => Math.round((n / Math.max(1, k.n)) * 100)
+  return (
+    <div>
+      <div className="flex h-4 w-full gap-[2px] overflow-hidden rounded-full" role="img" aria-label={bar.map((r) => `${r.label} ${pct(r.n)}%`).join(', ')}>
+        {bar.map((r) => (r.n > 0 ? <span key={r.label} className="h-full" style={{ flex: r.n, background: r.bg }} /> : null))}
+      </div>
+      <dl className="mt-2 grid grid-cols-2 gap-x-6 gap-y-0.5">
+        {[all.sure, all.guess, all.unsure, all.wrong].map((r, i) => (
+          <div key={r.label} className="flex items-center gap-2 text-[15px]">
+            <span className="h-3 w-3 shrink-0 rounded-[4px]" style={{ background: r.bg }} aria-hidden />
+            <dt className={cx('min-w-0 flex-1 whitespace-nowrap', !(big && i < 2) && 'st-sub')}>{r.label}</dt>
+            <dd className={cx('font-bold tabular-nums', big && i < 2 && 'text-[20px] leading-tight')}>{pct(r.n)}%</dd>
+          </div>
+        ))}
+      </dl>
     </div>
   )
 }

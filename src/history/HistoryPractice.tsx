@@ -1,13 +1,15 @@
-// 골라서 풀기 — 단원 / 개념 / 약한 개념 / 모의고사 오답. 새로고침해도 이어짐 (결과는 숙달도와 복습일에 반영)
+// 골라서 풀기 — 단원 / 개념 / 약한 개념 / 모의고사 오답 / 암기카드. 새로고침해도 이어짐 (문제 결과는 숙달도와 복습일에 반영, 암기카드는 스스로 점검용)
 import { useMemo, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { cx } from '../components/ui'
 import { STATUS_LABEL, mockQKey, type CM } from './model'
-import { makePicker, pickFor, take } from './plan'
+import { diffDays } from '../lib/date'
+import { CardsStep } from './learn'
+import { cardFor, makePicker, pickFor, take } from './plan'
 import { useHistory } from './useHistory'
 import { QuizRunner } from './quiz'
 import { ExitButton, LoadingPage, Panel, PanelHead, Problem, SaveLine, useGate } from './ui'
-import type { QResult } from './types'
+import type { CardRef, QResult } from './types'
 
 const MAX_Q = 12
 interface Saved {
@@ -25,7 +27,63 @@ export default function HistoryPractice() {
   const [params] = useSearchParams()
   if (gate) return <>{gate}</>
   if (params.get('mock') && mockLoading) return <LoadingPage /> // 틀린 문항을 다 불러온 뒤에
+  if (params.get('cards')) return <CardPractice key={params.toString()} of={params.get('cards')!} />
   return <Practice key={params.toString()} />
+}
+
+/** 암기카드만 넘겨 보기: 단원 키 또는 'review'(약한 것 → 복습일 → 최근에 배운 것) */
+function CardPractice({ of }: { of: string }) {
+  const { model, catalog, today } = useHistory()
+  const nav = useNavigate()
+  const [marks, setMarks] = useState<Record<string, boolean>>({})
+  const [round, setRound] = useState(0)
+  const unit = model.unitMap.get(of)
+  const cards = useMemo(() => {
+    const cms = unit ? unit.concepts : [...model.weak, ...model.due, ...model.list.filter((m) => m.attempts > 0).sort((a, b) => (b.lastOn ?? '').localeCompare(a.lastOn ?? '') || a.mastery - b.mastery)].filter((m, i, xs) => xs.findIndex((z) => z.key === m.key) === i)
+    const turn = Math.max(0, diffDays(today, '2026-01-01')) + round
+    const out: CardRef[] = []
+    if (unit) for (const m of cms) (catalog.lessonsOf.get(m.key) ?? []).forEach((l, i) => l.must.forEach((_, j) => out.push([m.key, 'must', `${i}.${j}`])))
+    else for (const m of cms.slice(0, 20)) out.push(...[cardFor(catalog, m.key, turn)].filter((c): c is CardRef => !!c))
+    return out
+    // 카드를 넘기는 동안에는 목록을 바꾸지 않음
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [of, round])
+  const back = unit ? `/history/unit/${of}` : '/history/notes'
+  if (!cards.length)
+    return (
+      <Problem
+        title="아직 볼 카드가 없어요"
+        action={
+          <Link to="/study" className="st-btn">
+            공부 화면으로
+          </Link>
+        }
+      >
+        개념을 하나라도 배우면 여기에 카드가 쌓여요.
+      </Problem>
+    )
+  return (
+    <CardsStep
+      key={round}
+      cat={catalog}
+      cards={cards}
+      results={marks}
+      header={(count) => (
+        <div className="flex items-center gap-1">
+          <ExitButton onClick={() => nav(back)} />
+          <div className="min-w-0 flex-1 truncate text-[16px] font-bold">{unit ? unit.title : '암기카드'}</div>
+          <span className="st-sub text-[15px] tabular-nums">{count}</span>
+        </div>
+      )}
+      nextLabel={unit ? '단원으로 돌아가기' : '다른 카드로 한 번 더'}
+      onResult={(id, ok) => setMarks((m) => ({ ...m, [id]: ok }))}
+      onDone={() => {
+        if (unit) return nav(back)
+        setMarks({})
+        setRound((n) => n + 1)
+      }}
+    />
+  )
 }
 
 function Practice() {
@@ -39,7 +97,7 @@ function Practice() {
   const { model, catalog, today } = h
 
   const { title, back } = useMemo(() => {
-    if (concept) return { title: catalog.conceptMap.get(concept)?.title ?? '개념 연습', back: `/history/unit/${catalog.conceptMap.get(concept)?.unit_key ?? ''}` }
+    if (concept) return { title: catalog.conceptMap.get(concept)?.title ?? '개념 연습', back: `/history/unit/${catalog.conceptMap.get(concept)?.unit_key ?? ''}?concept=${concept}` }
     if (unit) return { title: model.unitMap.get(unit)?.title ?? '단원 연습', back: `/history/unit/${unit}` }
     if (mock) return { title: '모의고사 오답 다시 풀기', back: `/history/mock/${mock}` }
     return { title: '약한 개념만 풀기', back: '/history/notes' }
@@ -121,7 +179,7 @@ function Practice() {
               {cs.map((m) => (
                 <li key={m.key} className="st-row text-[16px]">
                   <span className="min-w-0 flex-1 truncate">{m.c.title}</span>
-                  <span className={cx('st-tag', m.status === 'mastered' ? 'st-tag-green' : m.status === 'weak' ? 'st-tag-red' : '')}>{STATUS_LABEL[m.status]}</span>
+                  <span className={cx('st-tag', m.status === 'mastered' || m.memorized ? 'st-tag-green' : m.weak ? 'st-tag-red' : '')}>{m.status !== 'mastered' && m.memorized ? '외움' : STATUS_LABEL[m.status]}</span>
                 </li>
               ))}
             </ul>

@@ -3,6 +3,7 @@
 import { addDays, diffDays } from '../lib/date'
 import { newId } from '../lib/outbox'
 import { STEP_MAP } from './curriculum'
+import { LEARN_END } from './plan'
 import type { MockRoundView } from './useHistory'
 import type { KhMockAttempt, KhMockItem, KhMockQuestion, KhMockResult, KhMockRound } from './types'
 
@@ -51,22 +52,31 @@ export function byCategory(items: KhMockItem[]): AreaStat[] {
 /** 채점이 끝난 응시 (오래된 순) */
 export const submitted = (xs: KhMockAttempt[]) => xs.filter((a) => a.status === 'submitted' && a.result).sort((a, b) => a.started_at.localeCompare(b.started_at))
 
-/**
- * 실전 예상 점수 = 50문항·80분 모의고사(회차별 첫 응시)의 최근 3회 평균. 한 번도 없으면 null(측정 전)
- * 학습용 기초 문제의 정답률은 여기에 전혀 쓰지 않음
- */
-export function examEstimate(xs: KhMockAttempt[], today: string): { score: number; n: number; min: number; max: number } | null {
+/** 실전 예상 점수를 보여 주기 위해 필요한 50문항 시험 횟수 */
+export const EST_ROUNDS = 2
+/** 예상 점수에 쓸 수 있는 시험: 50문항·80분을 끝까지 본 회차별 첫 응시 (최근 60일) */
+export function countedMocks(xs: KhMockAttempt[], today: string): KhMockAttempt[] {
   const seen = new Set<string>()
-  const ok: number[] = []
+  const ok: KhMockAttempt[] = []
   for (const a of submitted(xs)) {
     const first = !seen.has(a.round_key)
     seen.add(a.round_key)
     if (!first || a.result!.score == null || a.result!.total !== EXAM_Q || a.result!.max !== 100 || diffDays(today, a.study_date) > 60) continue
-    ok.push(a.result!.score)
+    ok.push(a)
   }
-  const last = ok.slice(-3)
-  if (!last.length) return null
-  return { score: Math.round(last.reduce((a, b) => a + b, 0) / last.length), n: last.length, min: Math.min(...last), max: Math.max(...last) }
+  return ok
+}
+/**
+ * 실전 예상 점수 = 50문항 시험(기출·모의고사, 회차별 첫 응시)의 최근 3회 평균. 2회보다 적으면 null(측정 전)
+ * 찍어서 맞힌 점수는 다음 시험에서 다시 나온다고 볼 수 없으므로 '찍은 문항을 뺀 점수'도 함께 돌려줌
+ * 학습용 기초 문제의 정답률은 여기에 전혀 쓰지 않음
+ */
+export function examEstimate(xs: KhMockAttempt[], today: string): { score: number; n: number; min: number; max: number; sure: number } | null {
+  const last = countedMocks(xs, today).slice(-3)
+  if (last.length < EST_ROUNDS) return null
+  const avg = (f: (a: KhMockAttempt) => number) => Math.round(last.reduce((a, b) => a + f(b), 0) / last.length)
+  const scores = last.map((a) => a.result!.score!)
+  return { score: avg((a) => a.result!.score!), n: last.length, min: Math.min(...scores), max: Math.max(...scores), sure: avg((a) => a.result!.items.filter((i) => i.correct && !i.guessed).reduce((s, i) => s + i.points, 0)) }
 }
 
 export const remainingSec = (a: Pick<KhMockAttempt, 'started_at' | 'duration_sec'>, now = Date.now()) => Math.max(0, Math.round((Date.parse(a.started_at) + a.duration_sec * 1000 - now) / 1000))
@@ -76,14 +86,13 @@ export function newAttempt(r: Pick<KhMockRound, 'round_key' | 'title' | 'kind' |
   return { id: newId(), round_key: r.round_key, round_title: r.title, kind: r.kind, status: 'in_progress', started_at: new Date().toISOString(), duration_sec: r.duration_min * 60, submitted_at: null, auto_submitted: false, used_seconds: null, answers: {}, guessed: [], flagged: [], times: {}, current_no: 1, correct: null, total: null, score: null, result: null, study_date: today, session_id: sessionId }
 }
 
-/** 언제 볼지: 전체 진도의 70%를 마쳤거나 시험 28일 전부터 일주일에 한 번, 마지막 2주는 나흘마다. 시험 전날은 쉼 */
+/** 언제 볼지: 1회독이 끝나는 시험 19일 전부터(또는 전체의 90%를 배웠으면). 80분을 낼 수 있는 날마다 한 번씩, 시험 전날은 쉼 */
 export function mockAdvice(o: { rounds: MockRoundView[]; attempts: KhMockAttempt[]; today: string; daysLeft: number | null; learned: number; total: number }): { due: boolean; round: MockRoundView | null; startOn: string | null } {
   const round = o.rounds.find((r) => r.kind === 'original' && r.complete && !r.attempts.length) ?? null
   if (o.daysLeft == null || o.daysLeft <= 1) return { due: false, round, startOn: null }
-  const open = o.daysLeft <= 28 || o.learned >= o.total * 0.7
-  if (!open) return { due: false, round, startOn: addDays(o.today, o.daysLeft - 28) }
+  const open = o.daysLeft < LEARN_END || o.learned >= o.total * 0.9
+  if (!open) return { due: false, round, startOn: addDays(o.today, o.daysLeft - LEARN_END + 1) }
   const last = submitted(o.attempts).at(-1)
-  const gap = o.daysLeft <= 14 ? 4 : 7
-  if (last && diffDays(o.today, last.study_date) < gap) return { due: false, round, startOn: addDays(last.study_date, gap) }
+  if (last && last.study_date === o.today) return { due: false, round, startOn: addDays(o.today, 1) }
   return { due: true, round, startOn: null }
 }

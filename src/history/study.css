@@ -15,6 +15,7 @@
   --st-green: #2a7757; /* 흰 바탕의 초록 버튼·표시 */
   --st-ongreen: #ffffff;
   --st-learned: #3da37b; /* 진도 그래프: 배움 */
+  --st-learned2: #a5d6c1; /* 헷갈리며 맞힘 (초록 계열의 옅은 값) */
   --st-mastered: #1c5b42; /* 진도 그래프: 숙달 */
   --st-greenbg: #e0f1e9;
   --st-greenink: #1c5b42;
@@ -42,6 +43,7 @@
   --st-green: #5bbd95;
   --st-ongreen: #08170f;
   --st-learned: #3f9170;
+  --st-learned2: #2f6b54;
   --st-mastered: #a3ecce;
   --st-greenbg: #173a2e;
   --st-greenink: #9ae0c1;

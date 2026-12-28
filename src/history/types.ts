@@ -94,6 +94,13 @@ export interface KhQuestion {
   batch?: string | null
   created_at?: string
   active: boolean
+  // 사이트가 만든 문제에만 있는 값 (DB에는 저장하지 않음)
+  form?: string // 묻는 방식 (ox · pick · who · blank …)
+  fam?: string // 묻는 사실 — 같은 사실을 다른 방식으로 묻는 문제끼리 같음
+  subject?: string // 정답이 가리키는 대상
+  owners?: (string | null)[] // 선택지마다 누구(무엇)의 내용인지
+  recall?: string // 선택지를 보기 전에 떠올릴 것
+  body?: string // O·X 문제의 문장
 }
 export interface KhProgress {
   concept_key: string
@@ -149,13 +156,23 @@ export interface KhSettings {
 }
 
 // ───────── 오늘의 학습 계획 항목 ─────────
+/** 오늘 학습의 네 갈래: 이전 학습 복습 · 새 개념 이해 · 기초 반복 · 혼합과 실전 */
+export type PlanPart = 'review' | 'learn' | 'basic' | 'mixed'
+/** 암기카드 한 장 — must: 암기 줄에서 가린 말 떠올리기(번호) · term: 용어의 뜻 떠올리기(용어) */
+export type CardRef = [concept_key: string, kind: 'must' | 'term', id: string]
 export type PlanItem =
+  | { kind: 'learn'; concept_key: string; unit_key: string; minutes: number; base?: number; part?: PlanPart; open?: boolean; again?: boolean } // 개념 하나를 이야기로 (open: 단원의 첫 개념이라 단원 흐름을 먼저 보여 줌 / again: 이미 풀어 봤지만 확실하지 않아 설명부터 다시)
+  | { kind: 'drill'; role: 'first' | 'mix'; mode: KhMode; title: string; concepts: string[]; n: number; minutes: number; unit_key?: string; part?: PlanPart } // 답을 보며 다음 문제를 고르는 기초 문제
+  | { kind: 'cards'; title: string; cards: CardRef[]; minutes: number; part?: PlanPart }
+  | { kind: 'compare'; a: string; b: string; fa?: string | null; fb?: string | null; concept_key: string; minutes: number; base?: number; part?: PlanPart } // 헷갈린 둘을 나란히 비교
+  | { kind: 'past'; title: string; minutes: number; part?: PlanPart } // 공식 기출 시험지 한 회
+  | { kind: 'quiz'; mode: KhMode; title: string; questions: string[]; minutes: number; unit_key?: string; part?: PlanPart }
+  | { kind: 'summary'; unit_keys: string[]; minutes: number; base?: number; part?: PlanPart } // 시험 직전 핵심 요약 몰아 보기
+  | { kind: 'mock'; round_key: string; title: string; minutes: number; part?: PlanPart } // 실전 모의고사 (등록된 회차)
+  // 아래 넷은 예전 방식으로 시작한 학습을 이어서 볼 때만 쓰임 (새 계획에는 넣지 않음)
   | { kind: 'story' | 'keywords' | 'relations'; unit_key: string; minutes: number; base?: number }
-  | { kind: 'quiz'; mode: KhMode; title: string; questions: string[]; minutes: number; unit_key?: string }
-  | { kind: 'preview'; unit_key: string; minutes: number; base?: number; cards: string[]; recall?: [unit_key: string, term: string][] } // 자료가 없는 단원: 내장 요약으로 예습
-  | { kind: 'concepts'; unit_key: string; concept_keys: string[]; minutes: number; base?: number } // 이미 마친 단원에 새로 추가된 개념
-  | { kind: 'summary'; unit_keys: string[]; minutes: number; base?: number } // 시험 직전 핵심 요약 몰아 보기
-  | { kind: 'mock'; round_key: string; title: string; minutes: number } // 실전 모의고사 (등록된 회차)
+  | { kind: 'preview'; unit_key: string; minutes: number; base?: number; cards: string[]; recall?: [unit_key: string, term: string][] }
+  | { kind: 'concepts'; unit_key: string; concept_keys: string[]; minutes: number; base?: number }
 
 export interface QResult {
   correct: boolean
@@ -173,7 +190,7 @@ export interface SessionState {
   extra: Record<number, string[]> // 보완 문제(같은 개념의 새 변형) — 항목별 목록
   order?: Record<number, string[]> // 보완 문제를 끼워 넣은 실제 출제 순서 (없으면 questions + extra)
   sec?: Record<number, number> // 항목별 실제 걸린 시간(초) — 다음 계획의 예상 시간 보정용, 화면에는 표시하지 않음
-  cards?: Record<string, boolean> // 예습 확인 `${단원}|${용어}` → 맞혔는지 (숙달도에는 반영하지 않음)
+  cards?: Record<string, boolean> // 암기카드 `${개념}|${종류}|${번호}` 또는 옛 예습 카드 `${단원}|${용어}` → 떠올렸는지 (스스로 매긴 결과라 숙달 판정에는 넣지 않음)
 }
 export interface KhSession {
   id: string

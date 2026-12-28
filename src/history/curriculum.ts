@@ -29,16 +29,18 @@ export const KH_STEPS: KhStep[] = [
 export const STEP_MAP = new Map(KH_STEPS.map((s) => [s.step, s]))
 export const TOTAL_WEIGHT = KH_STEPS.reduce((a, s) => a + s.weight, 0)
 
-export const LEVEL_LABEL: Record<number, string> = { 1: 'Level 1 기본 개념', 2: 'Level 2 핵심 키워드', 3: 'Level 3 비교', 4: 'Level 4 한능검 심화' }
+export const LEVEL_LABEL: Record<number, string> = { 1: '1단계 기초 이해', 2: '2단계 핵심 암기', 3: '3단계 비교', 4: '4단계 실전' }
 /** 하루 학습 시간 선택지 (분) */
-export const MINUTE_MODES = [5, 15, 30, 60, 90, 120] as const
-export const MINUTE_LABEL: Record<number, string> = { 5: '자투리', 15: '간단 복습', 30: '압축', 60: '기본', 90: '집중', 120: '확장' }
+export const MINUTE_MODES = [5, 10, 15, 30, 60, 90, 120] as const
+export const MINUTE_LABEL: Record<number, string> = { 5: '자투리', 10: '자투리', 15: '간단', 30: '압축', 60: '기본', 90: '집중', 120: '확장' }
 
 /** 이번 시험 목표 (kh_settings 에 저장된 값이 없을 때 처음 한 번 저장) */
 export const EXAM_GOAL = { exam_date: '2027-02-13', exam_round: '제82회', target_grade: '심화 3급', pass_score: 60, target_score: 80 }
 /** 원서 접수 (국사편찬위원회 2027년 시행 일정 공지 기준) — 화면 알림용 */
 export const EXAM_APPLY: Record<string, { from: string; to: string; extra?: [string, string] }> = { '2027-02-13': { from: '2027-01-12', to: '2027-01-19', extra: ['2027-01-26', '2027-01-29'] } }
 export const EXAM_SITE = 'https://www.historyexam.go.kr'
+/** 공식 기출문제 자료실 (최근 회차의 시험지와 정답표) */
+export const EXAM_PAST = 'https://www.historyexam.go.kr/pst/list.do?bbs=dat'
 
 /** 51개 단원 — 이름·범위·중요도(3 자주 나옴 · 2 보통 · 1 참고, 출제 횟수를 센 값이 아니라 사이트가 정한 기준). ChatGPT가 같은 unit_key로 자료를 등록하면 그 내용이 열려요 */
 export interface UnitDef {

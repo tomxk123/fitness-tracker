@@ -7,11 +7,13 @@ import { addDays, todayKST } from '../lib/date'
 import { Outbox, dbCheck, newId, type OutboxStatus } from '../lib/outbox'
 import { causeOf, type Confidence, type ErrorCause } from '../learn/core'
 import { EXAM_GOAL } from './curriculum'
-import { buildCatalog, confusedConcept, normConcept, normMockQuestion, normQuestion, normUnit, progressAfter, scheduleAfter, type Catalog, type ContentSet } from './engine'
+import { buildCatalog, confusedConcept, normConcept, normMockQuestion, normQuestion, normUnit, progressAfter, rivalName, scheduleAfter, type Catalog, type ContentSet } from './engine'
+import { indexLessons, makeGen, type Gen, type LessonIndex } from './gen'
 import { LIMIT_MS, buildHistoryModel, evidenceByConcept, buildConceptModel, type CM, type HistoryModel } from './model'
 import { speedsOf, type DayMinutes, type Speeds } from './plan'
 import { Q_COLS, WEEKEND_LOCAL, caps, setCaps, fetchPaged, loadMockQuestions, mergeOp, runOp, type Op } from './api'
 import { coachRowsOf } from './coach'
+import { stockSig, syncRows, type StockRow } from './sync'
 import type { KhAttempt, KhConcept, KhMockAttempt, KhMockQuestion, KhMockRound, KhMockStat, KhMode, KhProgress, KhQuestion, KhSession, KhSettings, KhUnitProgress, PlanItem, SessionState } from './types'
 
 export const EMPTY_STATE: SessionState = { idx: 0, qidx: 0, results: {}, extra: {}, order: {}, sec: {}, cards: {} }
@@ -22,6 +24,7 @@ export interface AnswerResult {
   first: boolean
   cause: ErrorCause | null
   confused: KhConcept | null
+  rival: string | null // 대신 고른 답이 가리키는 대상
   before: CM | null
   after: CM | null
 }
@@ -47,6 +50,7 @@ interface HistoryCtx {
   goal: KhSettings // 저장된 설정 + 기본 목표
   minutesOf: DayMinutes
   mockReady: boolean // 15 SQL
+  stockReady: boolean // 16 SQL (ChatGPT가 모자란 문제를 새 기준으로 계산)
   mockRounds: MockRoundView[]
   mockAttempts: KhMockAttempt[]
   save: OutboxStatus
@@ -124,9 +128,12 @@ export function HistoryProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [builtin, setBuiltin] = useState<ContentSet | null>(null)
+  const [site, setSite] = useState<{ ix: LessonIndex; gen: Gen } | null>(null)
+  const [siteFailed, setSiteFailed] = useState(false)
   const [db, setDb] = useState<ContentSet>(EMPTY_SET)
   const [data, setData] = useState<UserData>({ progress: new Map(), attempts: [], unitProg: new Map(), sessions: [], settings: null, mocks: [] })
   const [mockReady, setMockReady] = useState(false)
+  const [stockReady, setStockReady] = useState(false)
   const [rounds, setRounds] = useState<KhMockRound[]>([])
   const [mockStats, setMockStats] = useState<Map<string, KhMockStat>>(new Map())
   const [mockQs, setMockQs] = useState<KhMockQuestion[]>([])
@@ -145,13 +152,20 @@ export function HistoryProvider({ children }: { children: ReactNode }) {
     box.current?.push(label, op)
   }, [])
 
-  // 기본 탑재 자료 (STEP 1)
+  // 기본 탑재 자료 (STEP 1 문제) · 51단원 개념별 설명
   useEffect(() => {
     import('./content/builtin').then((m) => setBuiltin(m.BUILTIN)).catch(() => setBuiltin(EMPTY_SET))
+    import('./content/lessons')
+      .then((m) => {
+        const ix = indexLessons(m.LESSONS)
+        setSite({ ix, gen: makeGen(ix) })
+      })
+      .catch(() => setSiteFailed(true)) // 받지 못했으면 등록된 자료만으로 (다음에 열 때 다시 받음)
   }, [])
 
   const since = useRef<Record<string, string>>({})
   const content = useRef({ units: new Map<string, ContentSet['units'][number]>(), concepts: new Map<string, ContentSet['concepts'][number]>(), questions: new Map<string, KhQuestion>() })
+  const stockRows = useRef<Map<string, string> | null>(null) // DB에 올라가 있는 사이트 문제 수
   const lastFull = useRef(0)
   const loadingNow = useRef(false)
   const again = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -192,7 +206,7 @@ export function HistoryProvider({ children }: { children: ReactNode }) {
         }
         const settingsRow = ((probe.data ?? []) as KhSettings[])[0] ?? null
         const attemptsFrom = wantFull ? null : new Date(Date.now() - 2 * 86400000).toISOString()
-        const [us, cs, qs, pr, at, up, ss, coach, weekendProbe, coachT, mr] = await Promise.all([
+        const [us, cs, qs, pr, at, up, ss, coach, weekendProbe, coachT, mr, stockT] = await Promise.all([
           pull<Record<string, unknown> & { updated_at?: string }>('kh_units', '*', 'unit_key'),
           pull<Record<string, unknown> & { updated_at?: string }>('kh_concepts', '*', 'concept_key'),
           pull<Record<string, unknown> & { updated_at?: string }>('kh_questions', Q_COLS, 'question_key'),
@@ -208,10 +222,12 @@ export function HistoryProvider({ children }: { children: ReactNode }) {
           settingsRow ? null : supabase.from('kh_settings').select('weekend_minutes').limit(1),
           supabase.from('study_coach_state').select('concept_key').limit(1),
           supabase.from('kh_mock_rounds').select('*').order('created_at', { ascending: true }),
+          supabase.from('kh_site_stock').select('concept_key,level1,level2,level3,level4,alias_of').order('concept_key', { ascending: true }).limit(1000),
         ])
         // '없음'으로 확인됐을 때만 없는 것으로 (잠깐 끊긴 오류는 마지막으로 확인한 값 유지)
         const has = (r: { error: { code?: string; message: string } | null } | null, was: boolean) => (r?.error ? (isMissing(r.error) ? false : was) : true)
-        setCaps({ coachCols: has(coach, caps.coachCols), weekend: settingsRow ? 'weekend_minutes' in settingsRow : has(weekendProbe, caps.weekend), coachTable: has(coachT, caps.coachTable), mock: has(mr, caps.mock) })
+        setCaps({ coachCols: has(coach, caps.coachCols), weekend: settingsRow ? 'weekend_minutes' in settingsRow : has(weekendProbe, caps.weekend), coachTable: has(coachT, caps.coachTable), mock: has(mr, caps.mock), stock: has(stockT, caps.stock) })
+        if (!stockT.error) stockRows.current = new Map(((stockT.data ?? []) as StockRow[]).map((r) => [r.concept_key, stockSig(r)]))
         if (wantFull) content.current = { units: new Map(), concepts: new Map(), questions: new Map() }
         for (const r of us) content.current.units.set(String(r.unit_key), normUnit(r))
         for (const r of cs) content.current.concepts.set(String(r.concept_key), normConcept(r))
@@ -236,6 +252,7 @@ export function HistoryProvider({ children }: { children: ReactNode }) {
           mocks = ma.map(normMock)
         }
         setMockReady(caps.mock)
+        setStockReady(caps.stock)
 
         if (mut.current !== start) {
           // 불러오는 사이에 문제를 풀었음 → 기록은 그대로 두고 잠시 뒤 다시 확인
@@ -305,28 +322,6 @@ export function HistoryProvider({ children }: { children: ReactNode }) {
   }, [user, ready, load])
   useEffect(() => () => box.current?.stop(), [])
 
-  // 기본 탑재 자료가 DB에 없으면 한 번 등록 (ChatGPT가 기존 개념 키를 볼 수 있도록) — 이미 있는 키는 건드리지 않음
-  const synced = useRef(false)
-  useEffect(() => {
-    if (!ready || loading || !builtin || synced.current) return
-    synced.current = true
-    const us = builtin.units.filter((x) => !db.units.some((y) => y.unit_key === x.unit_key))
-    const haveC = new Set(db.concepts.map((x) => x.concept_key))
-    const haveQ = new Set(db.questions.map((x) => x.question_key))
-    const cs = builtin.concepts.filter((x) => !haveC.has(x.concept_key))
-    const qs = builtin.questions.filter((x) => !haveQ.has(x.question_key))
-    if (!us.length && !cs.length && !qs.length) return
-    ;(async () => {
-      try {
-        if (us.length) dbCheck(await supabase.from('kh_units').upsert(us, { onConflict: 'user_id,unit_key', ignoreDuplicates: true }))
-        if (cs.length) dbCheck(await supabase.from('kh_concepts').upsert(cs, { onConflict: 'user_id,concept_key', ignoreDuplicates: true }))
-        if (qs.length) dbCheck(await supabase.from('kh_questions').upsert(qs, { onConflict: 'user_id,question_key', ignoreDuplicates: true }))
-      } catch (e) {
-        console.warn('한국사 기본 자료 등록 실패', e)
-      }
-    })()
-  }, [ready, loading, builtin, db])
-
   // 틀리거나 찍은 문항이 있는 회차의 문제 (오답 복습용). 다 불러오기 전에 계획을 만들면 모의고사 오답이 빠지므로 첫 화면은 기다림
   const needRounds = useMemo(() => [...new Set(data.mocks.filter((m) => m.status === 'submitted' && m.kind === 'original' && m.result?.items.some((i) => !i.correct || i.guessed)).map((m) => m.round_key))], [data.mocks])
   const [settled, setSettled] = useState<Set<string>>(new Set())
@@ -347,7 +342,15 @@ export function HistoryProvider({ children }: { children: ReactNode }) {
     if (!loading && !mockLoading) setOpened(true)
   }, [loading, mockLoading])
 
-  const catalog = useMemo(() => buildCatalog(builtin ?? EMPTY_SET, db, mockQs), [builtin, db, mockQs])
+  // 이미 공부한 개념의 키 (내장 자료와 합칠 때 그대로 유지). 새 개념을 배울 때만 바뀜
+  const ownSig = useMemo(() => [...new Set([...data.attempts.map((a) => a.concept_key), ...[...data.progress.values()].filter((p) => p.box > 0).map((p) => p.concept_key)])].sort().join(','), [data.attempts, data.progress])
+  // 합치는 규칙에 영향을 주는 것은 '내장 개념이 아닌 키'뿐이라, 내장 개념을 새로 배워도 목록을 다시 만들지 않음
+  const ownKey = useMemo(() => {
+    if (!site) return ''
+    const rivalUnits = new Set(db.concepts.filter((c) => !site.ix.byKey.has(c.concept_key)).map((c) => c.unit_key))
+    return ownSig.split(',').filter((k) => k && (!site.ix.byKey.has(k) || rivalUnits.has(site.ix.byKey.get(k)!.unit))).join(',')
+  }, [ownSig, site, db.concepts])
+  const catalog = useMemo(() => buildCatalog(builtin ?? EMPTY_SET, db, mockQs, site ? { ...site, own: new Set(ownKey.split(',').filter(Boolean)) } : null), [builtin, db, mockQs, site, ownKey])
   const model = useMemo(() => buildHistoryModel({ cat: catalog, attempts: data.attempts, mocks: data.mocks, progress: data.progress, unitProg: data.unitProg, sessions: data.sessions, today }), [catalog, data, today])
   const speeds = useMemo(() => speedsOf(data.attempts, data.sessions), [data.attempts, data.sessions])
   const goal = useMemo(() => effectiveGoal(data.settings), [data.settings])
@@ -355,12 +358,73 @@ export function HistoryProvider({ children }: { children: ReactNode }) {
   const live = useRef({ catalog, model, goal })
   live.current = { catalog, model, goal }
 
+  // 기본 탑재 자료가 DB에 없으면 한 번 등록 (ChatGPT가 기존 개념 키를 볼 수 있도록) — 이미 있는 키는 건드리지 않음
+  // 16 SQL 이후에는 51단원의 개념 목록과, 사이트가 만드는 문제 수도 올려서 ChatGPT가 모자란 문제만 만들게 함
+  const synced = useRef(false)
+  useEffect(() => {
+    if (!ready || loading || error || !builtin || !site || synced.current) return
+    synced.current = true
+    const { units: us, concepts: cs, questions: qs, stock } = syncRows(catalog, builtin, db, caps.stock && !!stockRows.current)
+    const changed = stock.filter((r) => stockRows.current?.get(r.concept_key) !== stockSig(r))
+    if (!us.length && !cs.length && !qs.length && !changed.length) return
+    ;(async () => {
+      try {
+        const chunks = <T,>(xs: T[], n: number) => Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n))
+        for (const x of chunks(us, 60)) dbCheck(await supabase.from('kh_units').upsert(x, { onConflict: 'user_id,unit_key', ignoreDuplicates: true }))
+        for (const x of chunks(cs, 100)) dbCheck(await supabase.from('kh_concepts').upsert(x, { onConflict: 'user_id,concept_key', ignoreDuplicates: true }))
+        for (const x of chunks(qs, 200)) dbCheck(await supabase.from('kh_questions').upsert(x, { onConflict: 'user_id,question_key', ignoreDuplicates: true }))
+        for (const x of chunks(changed, 200)) dbCheck(await supabase.from('kh_site_stock').upsert(x, { onConflict: 'user_id,concept_key' }))
+        for (const r of changed) stockRows.current?.set(r.concept_key, stockSig(r))
+      } catch (e) {
+        synced.current = false // 연결이 끊겼으면 다음에 다시
+        console.warn('한국사 기본 자료 등록 실패', e)
+      }
+    })()
+  }, [ready, loading, error, builtin, site, db, catalog])
+
+  // 모든 개념을 배운 단원은 '마침'으로 저장 (어느 화면에서 배웠든)
+  useEffect(() => {
+    if (!ready || loading || error || !site) return
+    const now = new Date().toISOString()
+    for (const u of model.units) {
+      const at = u.learned ? 4 : u.doneN > 0 ? 1 : 0
+      const prev = dataRef.current.unitProg.get(u.key)
+      if (at <= (prev?.stage ?? 0)) continue
+      const row: KhUnitProgress = { unit_key: u.key, stage: at, started_at: prev?.started_at ?? now, completed_at: at >= 4 ? now : null }
+      change((d) => ({ ...d, unitProg: new Map(d.unitProg).set(u.key, row) }))
+      push('단원 진도', { t: 'unit', row })
+    }
+  }, [ready, loading, error, site, model.units, change, push])
+
+  // 배운 개념의 문제를 한가할 때 조금씩 미리 만들어 둠 (문제를 고를 때 화면이 멈추지 않도록)
+  const [warm, setWarm] = useState(false)
+  useEffect(() => {
+    if (!ready || loading || !site) return
+    let stop = false
+    const keys = [...live.current.model.due.map((m) => m.key), ...live.current.model.list.filter((m) => m.attempts > 0).map((m) => m.key), ...live.current.model.units.filter((u) => !u.learned).slice(0, 4).flatMap((u) => u.concepts.map((c) => c.key))]
+    let i = 0
+    const step = () => {
+      const until = performance.now() + 8
+      while (!stop && i < keys.length && performance.now() < until) catalog.byConcept.get(keys[i++])
+      if (stop) return
+      if (i < keys.length) t = setTimeout(step, 24)
+      else setWarm(true)
+    }
+    let t = setTimeout(step, 600)
+    return () => {
+      stop = true
+      clearTimeout(t)
+    }
+  }, [ready, loading, site, catalog])
+
   // 시험 목표가 아직 저장되지 않았으면 처음 한 번 저장 (제82회 심화 · 목표 80점)
+  // 주말 시간은 DB에 저장할 칸(15 SQL)이 생기기 전에 정한 값이 이 기기에만 남아 있을 수 있음 → 칸이 비어 있으면 한 번 올림
   const goalSaved = useRef(false)
   useEffect(() => {
-    if (!ready || loading || error || data.settings || goalSaved.current) return
+    if (!ready || loading || error || goalSaved.current) return
+    if (data.settings && !(caps.weekend && data.settings.weekend_minutes == null)) return
     goalSaved.current = true
-    const row = effectiveGoal(null)
+    const row = effectiveGoal(data.settings)
     change((d) => ({ ...d, settings: row }))
     push('시험 목표', { t: 'settings', row })
   }, [ready, loading, error, data.settings, change, push])
@@ -368,7 +432,7 @@ export function HistoryProvider({ children }: { children: ReactNode }) {
   // ChatGPT가 읽는 개념별 상태 (study_coach_state) — 바뀐 경우에만
   const coachSig = useRef('')
   useEffect(() => {
-    if (!ready || loading || !caps.coachTable || !data.attempts.length) return
+    if (!ready || loading || !warm || !caps.coachTable || !data.attempts.length) return
     const rows = coachRowsOf(model)
     const sig = JSON.stringify(rows)
     if (sig === coachSig.current) return
@@ -379,7 +443,7 @@ export function HistoryProvider({ children }: { children: ReactNode }) {
       if (r.error) coachSig.current = ''
     }, 5000)
     return () => clearTimeout(t)
-  }, [model, ready, loading, data.attempts.length])
+  }, [model, ready, loading, warm, data.attempts.length])
 
   // ───────── 기록 ─────────
   const answer = useCallback<HistoryCtx['answer']>(
@@ -395,9 +459,12 @@ export function HistoryProvider({ children }: { children: ReactNode }) {
       const c = cat.conceptMap.get(q.concept_key)
       const prev = d.progress.get(q.concept_key)
       const before = c ? buildConceptModel(c, byConcept.get(c.concept_key) ?? [], cat, seen, prev) : null
-      const confused = correct ? null : confusedConcept(q, chosen, cat)
+      const rival = correct ? null : rivalName(q, chosen, cat)
+      const confused = correct || rival ? null : confusedConcept(q, chosen, cat)
+      // 찍어서 틀린 것은 헷갈린 것이 아니라 아직 모르는 것
+      const mixedUp = o.confidence === 'guess' ? null : (rival ?? confused?.concept_key ?? null)
       const limit = o.mode === 'real' ? LIMIT_MS[4] : null
-      const cause = causeOf({ correct, hint: o.hint, confidence: o.confidence, timeMs: ms, timeLimitMs: limit, confusedWith: confused?.concept_key ?? null, strongConcept: (before?.verified ?? 0) >= 3 || (before?.mastery ?? 0) >= 0.7 })
+      const cause = causeOf({ correct, hint: o.hint, confidence: o.confidence, timeMs: ms, timeLimitMs: limit, confusedWith: mixedUp, strongConcept: (before?.verified ?? 0) >= 3 || (before?.mastery ?? 0) >= 0.7 })
       const id = newId()
       const row: KhAttempt = { id, question_key: q.question_key, concept_key: q.concept_key, level: q.level, correct, used_hint: o.hint, chosen, mode: o.mode, session_id: o.sessionId, time_ms: ms, study_date: day, answered_at: now, confidence: o.confidence, error_cause: cause, time_limit_ms: limit }
       push('문제 풀이', { t: 'attempt', row })
@@ -410,7 +477,7 @@ export function HistoryProvider({ children }: { children: ReactNode }) {
         push('개념 진도', { t: 'progress', row: r.row })
         change((x) => ({ ...x, attempts: [...x.attempts, row], progress: new Map(x.progress).set(r.row.concept_key, r.row) }))
       } else change((x) => ({ ...x, attempts: [...x.attempts, row] }))
-      return { id, correct, first, cause, confused, before, after }
+      return { id, correct, first, cause, confused, rival, before, after }
     },
     [push, change],
   )
@@ -533,7 +600,7 @@ export function HistoryProvider({ children }: { children: ReactNode }) {
   const value = useMemo<HistoryCtx>(
     () => ({
       ready,
-      loading: loading || !builtin || !opened,
+      loading: loading || !builtin || !(site || siteFailed) || !opened,
       mockLoading,
       error,
       today,
@@ -547,6 +614,7 @@ export function HistoryProvider({ children }: { children: ReactNode }) {
       goal,
       minutesOf,
       mockReady,
+      stockReady,
       mockRounds,
       mockAttempts: data.mocks,
       save,
@@ -563,7 +631,7 @@ export function HistoryProvider({ children }: { children: ReactNode }) {
       finishMock,
       saveMockKey,
     }),
-    [ready, loading, builtin, opened, mockLoading, error, today, catalog, model, speeds, data, goal, minutesOf, mockReady, mockRounds, save, load, answer, setCause, setStage, startSession, patchSession, saveGoal, addMockAttempt, patchMock, finishMock, saveMockKey],
+    [ready, loading, builtin, site, siteFailed, opened, mockLoading, error, today, catalog, model, speeds, data, goal, minutesOf, mockReady, stockReady, mockRounds, save, load, answer, setCause, setStage, startSession, patchSession, saveGoal, addMockAttempt, patchMock, finishMock, saveMockKey],
   )
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }

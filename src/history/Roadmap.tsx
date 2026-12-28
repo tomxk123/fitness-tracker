@@ -4,7 +4,7 @@ import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { ChevronDown } from 'lucide-react'
 import { cx } from '../components/ui'
 import { KH_STEPS } from './curriculum'
-import { ERA_FLOW, OUTLINE } from './content/outline'
+import { ERA_FLOW } from './content/outline'
 import { type UnitStatus, type UnitView, UNIT_STATUS_LABEL } from './model'
 import { Bullets, quickLines } from './lesson'
 import { useHistory } from './useHistory'
@@ -12,11 +12,11 @@ import { Panel, SaveLine, StatusMark, StudyTabs, Weight, statusText, useGate } f
 
 const ORDER: UnitStatus[] = ['done', 'review', 'learning', 'todo', 'preparing']
 const MEANING: Record<UnitStatus, string> = {
-  done: '이야기부터 확인 문제까지 마침',
-  review: '마쳤지만 오늘 복습하거나 약한 개념이 있음',
-  learning: '배우는 중',
-  todo: '자료가 있고 아직 시작 전',
-  preparing: '자료가 등록되기 전. 핵심 요약으로 예습할 수 있음',
+  done: '단원의 모든 개념을 배움',
+  review: '모두 배웠지만 약한 개념이 있거나 절반 이상이 복습할 때가 됨',
+  learning: '개념을 하나씩 배우는 중',
+  todo: '아직 시작 전',
+  preparing: '설명과 문제를 불러오지 못함',
 }
 
 export default function Roadmap() {
@@ -54,13 +54,13 @@ export default function Roadmap() {
         {model.units.length}단원 중 {model.learnedUnits}단원을 배웠어요
       </h1>
       <p className="st-sub mt-1.5 text-[16px] leading-relaxed">
-        배운 단원은 확인 문제까지 마친 단원이에요. 며칠 뒤에도 처음 보는 어려운 문제를 맞히면 숙달로 바뀌어요. 지금 숙달한 단원은 {model.masteredUnits}개예요.
+        단원 안의 개념을 모두 배우면 완료로 바뀌고, 며칠 뒤에도 처음 보는 어려운 문제를 맞히면 숙달이 돼요. 지금 외운 개념은 {model.memorized}개, 숙달한 단원은 {model.masteredUnits}개예요.
       </p>
 
       <EraMap units={model.units} nextKey={next?.key ?? null} />
 
       <div className="mt-4 flex flex-wrap gap-x-4 gap-y-2">
-        {ORDER.map((s) => (
+        {ORDER.filter((s) => s !== 'preparing' || counts[s] > 0).map((s) => (
           <span key={s} className={cx('inline-flex items-center gap-1.5 text-[15px]', !counts[s] && 'opacity-60')}>
             <StatusMark status={s} size={18} />
             {UNIT_STATUS_LABEL[s]} <b className="tabular-nums">{counts[s]}</b>
@@ -72,7 +72,7 @@ export default function Roadmap() {
       </button>
       {help && (
         <dl className="mb-2 space-y-1.5 rounded-xl p-4 text-[15px]" style={{ background: 'var(--st-soft)' }}>
-          {ORDER.map((s) => (
+          {ORDER.filter((s) => s !== 'preparing' || counts[s] > 0).map((s) => (
             <div key={s} className="flex gap-2">
               <dt className="flex w-32 shrink-0 items-center gap-1.5 font-semibold">
                 <StatusMark status={s} size={17} />
@@ -185,14 +185,13 @@ function EraMap({ units, nextKey }: { units: UnitView[]; nextKey: string | null 
 }
 
 function UnitRow({ u, open, isNext, onToggle }: { u: UnitView; open: boolean; isNext: boolean; onToggle: () => void }) {
-  const q = open ? quickLines(u.key, u.unit) : null
+  const lines = open ? quickLines(u.key, u.unit) : null
+  const known = u.concepts.filter((m) => m.memorized).length
   const note = u.learned
-    ? `개념 ${u.concepts.length}개 중 ${u.masteredN}개 숙달${u.due ? `, 오늘 복습 ${u.due}개` : ''}${u.weak ? `, 약한 개념 ${u.weak}개` : ''}`
-    : u.status === 'learning'
-      ? ['', '이야기까지 읽음', '키워드까지 익힘', '확인 문제만 남음'][Math.min(3, u.stage)]
-      : u.status === 'preparing' && u.previewed
-        ? '핵심 요약으로 예습함'
-        : u.def.scope
+    ? `개념 ${u.concepts.length}개 중 ${known}개 외움${u.due ? `, 오늘 복습 ${u.due}개` : ''}${u.weak ? `, 약한 개념 ${u.weak}개` : ''}`
+    : u.doneN > 0
+      ? `개념 ${u.teachN}개 중 ${u.doneN}개 배움`
+      : u.def.scope
   return (
     <li id={`u-${u.key}`} className="border-t" style={{ borderColor: 'var(--st-line)' }}>
       <button aria-expanded={open} onClick={onToggle} className="flex min-h-[60px] w-full items-center gap-3 py-2.5 text-left">
@@ -210,13 +209,12 @@ function UnitRow({ u, open, isNext, onToggle }: { u: UnitView; open: boolean; is
         </span>
         <ChevronDown size={20} className={cx('shrink-0 transition-transform', open && 'rotate-180')} style={{ color: 'var(--st-sub)' }} aria-hidden />
       </button>
-      {open && q && (
+      {open && lines && (
         <div className="pb-4">
-          {q.lines.length ? <Bullets items={q.lines} /> : <p className="st-sub text-[15px]">아직 요약이 없어요.</p>}
-          {q.builtin && OUTLINE[u.key] && <p className="st-sub mt-1.5 text-[13px]">사이트에 들어 있는 핵심 요약이에요. 단원 자료가 등록되면 그 내용으로 바뀌어요.</p>}
+          {lines.length ? <Bullets items={lines} /> : <p className="st-sub text-[15px]">아직 요약이 없어요.</p>}
           <div className="mt-3 flex flex-wrap gap-2">
             <Link to={`/history/unit/${u.key}`} className="st-btn">
-              {u.ready ? '단원 전체 보기' : '연표와 관계 보기'}
+              개념별 설명 보기
             </Link>
             {u.ready && (
               <Link to={`/history/practice?unit=${u.key}`} className="st-btn">

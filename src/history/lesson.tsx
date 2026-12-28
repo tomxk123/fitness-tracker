@@ -189,12 +189,11 @@ export function TimelineList({ items, hide }: { items: TimelineEntry[]; hide?: b
 export const outlineRelations = (o: Outline | undefined): KhRelation[] => (o?.links ?? []).map(([from, relation, to]) => ({ from, relation, to }))
 export const outlineKeywords = (o: Outline | undefined): Pick<KhKeyword, 'term' | 'desc' | 'importance'>[] => (o?.cards ?? []).map(([term, desc, importance]) => ({ term, desc, importance }))
 
-/** 단원의 빠른 요약 줄 (등록 자료의 한 줄 정리 → 없으면 내장 핵심 카드) */
-export function quickLines(key: string, unit: KhUnit | null): { lines: string[]; builtin: boolean } {
-  if (unit?.summary.length) return { lines: unit.summary, builtin: false }
+/** 단원의 빠른 요약 줄 (ChatGPT가 등록한 단원은 그 한 줄 정리, 나머지는 단원 흐름과 핵심 용어) */
+export function quickLines(key: string, unit: KhUnit | null): string[] {
+  if (unit?.summary.length && unit.source !== 'site') return unit.summary
   const o = OUTLINE[key]
-  if (!o) return { lines: [], builtin: true }
-  return { lines: [o.line, ...[...o.cards].sort((a: Card, b: Card) => b[2] - a[2]).slice(0, 7).map(([t, d]) => `**${t}** ${d}`)], builtin: true }
+  return o ? [o.line, ...[...o.cards].sort((a: Card, b: Card) => b[2] - a[2]).slice(0, 7).map(([t, d]) => `**${t}** ${d}`)] : []
 }
 
 export function StoryView({ unit }: { unit: KhUnit }) {

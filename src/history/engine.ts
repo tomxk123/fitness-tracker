@@ -1,8 +1,10 @@
-// 한국사 콘텐츠 목록(기본 탑재 + DB) · 답을 채점한 뒤의 개념 진도 계산
+// 한국사 콘텐츠 목록(기본 탑재 + DB + 내장 설명으로 만든 문제) · 답을 채점한 뒤의 개념 진도 계산
 // 개념별 실력 판정은 model.ts, 오늘의 계획은 plan.ts
 import { LADDER, nextReview, reviewGrade, type Confidence } from '../learn/core'
 import { addDays, diffDays } from '../lib/date'
+import { comparable, factLike, hash, makeGen, namesIn, ownerOf, similar, type Gen, type Lesson, type LessonIndex, type Mix } from './gen'
 import { buildConceptModel, isSlow, mockQKey, type CM, type Ev } from './model'
+import { mergeSite } from './site'
 import type { KhAttempt, KhConcept, KhMockQuestion, KhProgress, KhQuestion, KhUnit } from './types'
 
 // ───────────────── 콘텐츠 목록 (기본 탑재 + DB, 같은 키는 DB 우선) ─────────────────
@@ -11,12 +13,50 @@ export interface Catalog {
   unitMap: Map<string, KhUnit>
   concepts: KhConcept[]
   conceptMap: Map<string, KhConcept>
-  questions: KhQuestion[]
-  qmap: Map<string, KhQuestion> // 학습 문제 + 이미 본 실전 모의고사 문항(mock_…, 오답 복습용)
-  byConcept: Map<string, KhQuestion[]> // 학습 문제만 (모의고사 문항은 새 문제로 내지 않음)
+  questions: KhQuestion[] // 등록된 문제 (기본 탑재 + DB)
+  qmap: Map<string, KhQuestion> // 학습 문제 + 이미 본 실전 모의고사 문항(mock_…, 오답 복습용) + 사이트가 만든 문제(g_…, 찾을 때 만듦)
+  byConcept: Map<string, KhQuestion[]> // 학습 문제만 (모의고사 문항은 새 문제로 내지 않음). 사이트가 만든 문제는 처음 꺼낼 때 만듦
   conceptsOfUnit: Map<string, KhConcept[]>
   invalid: { key: string; reason: string }[]
+  ix: LessonIndex | null // 내장 설명 색인
+  lessonsOf: Map<string, Lesson[]> // 개념에 붙은 내장 설명
+  dbCount: Map<string, number[]> // 개념별 등록된 문제 수 [_, Lv1, Lv2, Lv3, Lv4]
+  alias: Map<string, string> // 같은 내용이라 문제를 합친 등록 개념 → 기준 개념
 }
+
+/** 처음 꺼낼 때 만들어 넣는 문제 묶음 (개념 186개를 한꺼번에 만들지 않도록) */
+class PoolMap extends Map<string, KhQuestion[]> {
+  private base = new Map<string, KhQuestion[]>()
+  private make: (key: string) => KhQuestion[] = () => []
+  static of(base: Map<string, KhQuestion[]>, make: (key: string) => KhQuestion[]): PoolMap {
+    const m = new PoolMap()
+    m.base = base
+    m.make = make
+    return m
+  }
+  get(key: string): KhQuestion[] | undefined {
+    const hit = super.get(key)
+    if (hit) return hit.length ? hit : undefined
+    const xs = [...(this.base.get(key) ?? []), ...this.make(key)]
+    super.set(key, xs)
+    return xs.length ? xs : undefined
+  }
+}
+class QuestionMap extends Map<string, KhQuestion> {
+  find: (key: string) => KhQuestion | undefined = () => undefined
+  get(key: string): KhQuestion | undefined {
+    const hit = super.get(key)
+    if (hit || !key.startsWith('g_')) return hit
+    const q = this.find(key)
+    if (q) super.set(key, q)
+    return q
+  }
+  has(key: string): boolean {
+    return super.has(key) || (key.startsWith('g_') && !!this.get(key))
+  }
+}
+/** 배울 내용이 있는 개념인지 (내장 설명이 있거나 등록된 문제가 있음) */
+export const hasMaterial = (cat: Pick<Catalog, 'lessonsOf' | 'dbCount'>, key: string) => !!cat.lessonsOf.get(key)?.length || !!cat.dbCount.get(key)
 
 const arr = <T,>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : [])
 const str = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v : null)
@@ -119,36 +159,66 @@ export interface ContentSet {
   concepts: KhConcept[]
   questions: KhQuestion[]
 }
-export function buildCatalog(builtin: ContentSet, db: ContentSet, mockQuestions: KhMockQuestion[] = []): Catalog {
+export interface SiteOption {
+  ix: LessonIndex
+  gen?: Gen
+  own?: Set<string> // 풀이 기록이 있는 개념 키
+}
+export function buildCatalog(builtin: ContentSet, db: ContentSet, mockQuestions: KhMockQuestion[] = [], site?: SiteOption | null): Catalog {
   const merge = <T,>(a: T[], b: T[], key: (x: T) => string) => {
     const m = new Map<string, T>()
     for (const x of a) m.set(key(x), x)
     for (const x of b) m.set(key(x), x)
     return [...m.values()]
   }
-  const units = merge(builtin.units, db.units, (u) => u.unit_key)
-    .filter((u) => u.active)
-    .sort((a, b) => a.step - b.step || a.seq - b.seq)
+  let units = merge(builtin.units, db.units, (u) => u.unit_key).filter((u) => u.active)
+  const known = new Set(units.map((u) => u.unit_key))
+  let concepts = merge(builtin.concepts, db.concepts, (c) => c.concept_key).filter((c) => c.active && known.has(c.unit_key))
+  let lessonsOf = new Map<string, Lesson[]>()
+  let alias = new Map<string, string>()
+  if (site) ({ units, concepts, lessonsOf, alias } = mergeSite(site.ix, units, concepts, site.own ?? new Set()))
+  units.sort((a, b) => a.step - b.step || a.seq - b.seq)
   const unitMap = new Map(units.map((u) => [u.unit_key, u]))
-  const concepts = merge(builtin.concepts, db.concepts, (c) => c.concept_key).filter((c) => c.active && unitMap.has(c.unit_key))
   const conceptMap = new Map(concepts.map((c) => [c.concept_key, c]))
   const invalid: Catalog['invalid'] = []
-  const questions = merge(builtin.questions, db.questions, (q) => q.question_key).filter((q) => {
+  const all = merge(builtin.questions, db.questions, (q) => q.question_key).map((q) => (alias.has(q.concept_key) ? { ...q, concept_key: alias.get(q.concept_key)! } : q))
+  const questions = all.filter((q) => {
     if (!q.active) return false
     const p = questionProblem(q, conceptMap)
     if (p) invalid.push({ key: q.question_key, reason: p })
     return !p
   })
-  const qmap = new Map(questions.map((q) => [q.question_key, q]))
+  // 등록된 문제끼리도 '같은 사실을 묻는 문제'를 알아볼 수 있게 정답 문장으로 묶음
+  for (const q of questions) q.fam ??= hash(`${q.concept_key}|${q.answer.replace(/\s/g, '')}`).toString(36)
+  const qmap = new QuestionMap()
+  for (const q of questions) qmap.set(q.question_key, q)
   for (const m of mockQuestions) {
     const q = mockToQuestion(m)
     if (q) qmap.set(q.question_key, q)
   }
-  const byConcept = new Map<string, KhQuestion[]>()
+  const stored = new Map<string, KhQuestion[]>()
+  const dbCount = new Map<string, number[]>()
   for (const q of questions) {
-    const xs = byConcept.get(q.concept_key)
+    const xs = stored.get(q.concept_key)
     if (xs) xs.push(q)
-    else byConcept.set(q.concept_key, [q])
+    else stored.set(q.concept_key, [q])
+    const n = dbCount.get(q.concept_key) ?? [0, 0, 0, 0, 0]
+    n[q.level] += 1
+    dbCount.set(q.concept_key, n)
+  }
+  const gen = site ? (site.gen ?? makeGen(site.ix)) : null
+  const byConcept = PoolMap.of(stored, (key) => {
+    const c = conceptMap.get(key)
+    return gen && c ? gen.of(c, lessonsOf.get(key) ?? [], unitMap.get(c.unit_key) ?? null) : []
+  })
+  const conceptOfLesson = new Map<string, string>()
+  for (const [c, ls] of lessonsOf) for (const l of ls) conceptOfLesson.set(l.key, c)
+  // g_{설명 키}_{난이도}{방식}_{해시} → 그 개념의 문제를 만들어 찾음
+  qmap.find = (key) => {
+    const m = /^g_(.+)_\d[a-z]+_[a-z0-9]+$/.exec(key)
+    if (!m) return undefined
+    const c = conceptOfLesson.get(m[1]) ?? (conceptMap.has(m[1]) ? m[1] : [...conceptMap.keys()].find((k) => k.slice(0, 50) === m[1]))
+    return c ? byConcept.get(c)?.find((q) => q.question_key === key) : undefined
   }
   const conceptsOfUnit = new Map<string, KhConcept[]>()
   for (const c of concepts) {
@@ -156,7 +226,7 @@ export function buildCatalog(builtin: ContentSet, db: ContentSet, mockQuestions:
     if (xs) xs.push(c)
     else conceptsOfUnit.set(c.unit_key, [c])
   }
-  return { units, unitMap, concepts, conceptMap, questions, qmap, byConcept, conceptsOfUnit, invalid }
+  return { units, unitMap, concepts, conceptMap, questions, qmap, byConcept, conceptsOfUnit, invalid, ix: site?.ix ?? null, lessonsOf, dbCount, alias }
 }
 
 export function emptyProgress(concept_key: string): KhProgress {
@@ -240,6 +310,67 @@ export function progressAfter(prev: KhProgress | undefined, cm: CM, q: KhQuestio
   }
   return { row, model, first }
 }
+
+/** 이 문제가 묻는 대상의 이름. 등록된 문제는 확실할 때만 (잘못 짚으면 엉뚱한 비교를 보여 주게 됨) */
+export function subjectName(q: KhQuestion, cat: Catalog): string | null {
+  if (q.subject) return q.subject
+  if (!cat.ix || /않은|아닌|틀린/.test(q.stem)) return null
+  const only = (xs: string[]) => (xs.length === 1 ? xs[0] : null)
+  const inChoices = new Set(q.choices)
+  return (
+    ownerOf(cat.ix, q.answer) ??
+    only(namesIn(cat.ix, q.stem).filter((n) => !inChoices.has(n))) ??
+    only(namesIn(cat.ix, q.choice_notes[q.choices.indexOf(q.answer)] ?? '')) ??
+    null
+  )
+}
+/** 고른 오답이 무엇(누구)의 내용인지 이름으로. 사이트가 만든 문제는 적혀 있고, 등록된 문제는 선택지와 그 해설에서 찾음 */
+export function rivalName(q: KhQuestion, chosen: string, cat: Catalog): string | null {
+  const i = q.choices.indexOf(chosen)
+  if (i < 0 || chosen === q.answer) return null
+  if (q.owners) return q.owners[i] ?? null
+  if (!cat.ix) return null
+  const me = subjectName(q, cat)
+  const name = ownerOf(cat.ix, chosen) ?? namesIn(cat.ix, q.choice_notes[i] ?? '').find((n) => n !== me) ?? null
+  return name && name !== me ? name : null
+}
+/** 틀린 답에서 '무엇을 무엇과, 어떤 사실끼리' 바꿔 골랐는지 */
+export function mixOf(q: KhQuestion, chosen: string, cat: Catalog): (Mix & { a: string; b: string }) | null {
+  const a = subjectName(q, cat)
+  const b = rivalName(q, chosen, cat)
+  if (!a || !b || a === b) return null
+  const quote = /^“([^”]+)”/.exec(q.stem)?.[1] ?? /\n“([^”]+)”$/.exec(q.stem)?.[1] ?? null
+  switch (q.form) {
+    case 'pick':
+    case 'clue':
+    case 'two':
+    case 'desc':
+      return chosen === b ? { a, b } : { a, b, fa: q.answer, fb: chosen } // 이름을 고르는 문제면 사실은 이름으로 찾음
+    case 'ox':
+      return { a, b, fb: q.body ?? null }
+    case 'who':
+    case 'term':
+      return { a, b, fa: quote }
+    case 'pair':
+      return { a, b, fa: q.answer.split(' - ').slice(1).join(' - ') || null }
+    case 'blank':
+      return { a, b }
+    default:
+      // 등록된 문제: 문제의 글을 그대로 쓰지 않고, 검수된 사실에서 같은 내용을 찾음 (없으면 이름으로만 비교)
+      return cat.ix && comparable(cat.ix, a, b) ? { a, b, fa: factLike(cat.ix, a, q.answer), fb: factLike(cat.ix, b, chosen) } : null
+  }
+}
+/** 이 문제와 가장 가까운 쉬운 설명 (개념 하나에 설명이 여러 개 붙은 경우 내용이 비슷한 것) */
+export function lessonFor(q: KhQuestion, cat: Catalog): Lesson | null {
+  const ls = cat.lessonsOf.get(q.concept_key) ?? []
+  if (ls.length <= 1) return ls[0] ?? null
+  const mine = ls.find((l) => q.question_key.startsWith(`g_${l.key}_`))
+  if (mine) return mine
+  const text = `${q.answer} ${q.explanation}`
+  const near = (l: Lesson) => Math.max(...[...l.must, ...l.who.flatMap((w) => w.s.map((x) => x[0]))].map((t) => similar(t, text)))
+  return [...ls].sort((x, y) => near(y) - near(x))[0]
+}
+
 
 /** 고른 오답이 어느 개념의 내용인지 (비슷한 개념과 헷갈린 경우 비교해서 보여 주려고) */
 export function confusedConcept(q: KhQuestion, chosen: string, cat: Catalog): KhConcept | null {
