@@ -26,6 +26,9 @@
   --st-redbg: #fbe7e4;
   --st-blue: #2f5fa8;
   --st-bluebg: #e4ecf8;
+  --st-blank: #97a5ba; /* 못 고른 문제 (시간이 다 됨 · 모르겠어요) */
+  --st-time: #8aaddc; /* 생각할 시간 막대 — 재촉하지 않는 옅은 파랑 */
+  --st-off: #a9b6c8; /* 꺼진 스위치 */
 }
 .dark {
   --st-bg: #0c1626;
@@ -54,6 +57,9 @@
   --st-redbg: #40201d;
   --st-blue: #8fb6ee;
   --st-bluebg: #1b3156;
+  --st-blank: #6f8099;
+  --st-time: #4f77ae;
+  --st-off: #4a5c78;
 }
 
 /* 옆으로 미는 줄(메뉴·시대 고르기)의 막대는 감춤 */

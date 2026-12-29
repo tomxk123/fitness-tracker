@@ -31,6 +31,8 @@ export interface Ev {
   mode: KhMode | 'mock'
   ms: number | null
   cause: ErrorCause | null
+  rest?: number // 전에 본 문제면 며칠 만에 다시 풀었는지
+  blank?: boolean // 답을 고르지 않고 정답을 봄 (시간이 다 됨 · ‘모르겠어요’)
 }
 /** 확신하고 힌트 없이 맞힌 답. 확신도를 고르기 전의 옛 정답은 확신했는지 알 수 없어서 여기에 넣지 않음 */
 export const solid = (e: Pick<Ev, 'correct' | 'hint' | 'conf'>) => e.correct && !e.hint && e.conf === 'sure'
@@ -82,8 +84,9 @@ export interface CM {
 const EMPTY: LevelStock = { 1: 0, 2: 0, 3: 0, 4: 0 }
 
 /** 풀이 기록 → 개념별 목록 (시간순, 처음 본 문제 표시) + 모의고사 문항 */
-export function evidenceByConcept(attempts: KhAttempt[], mocks: KhMockAttempt[]): { byConcept: Map<string, Ev[]>; seen: Map<string, number> } {
+export function evidenceByConcept(attempts: KhAttempt[], mocks: KhMockAttempt[]): { byConcept: Map<string, Ev[]>; seen: Map<string, number>; lastOn: Map<string, string> } {
   const seen = new Map<string, number>()
+  const lastOn = new Map<string, string>() // 문제마다 마지막으로 푼 날
   const by = new Map<string, Ev[]>()
   const push = (k: string, e: Ev) => {
     const xs = by.get(k)
@@ -94,8 +97,10 @@ export function evidenceByConcept(attempts: KhAttempt[], mocks: KhMockAttempt[])
   for (const a of sorted) {
     const n = seen.get(a.question_key) ?? 0
     seen.set(a.question_key, n + 1)
+    const last = lastOn.get(a.question_key)
+    lastOn.set(a.question_key, a.study_date)
     // 모의고사 오답을 다시 푼 기록(mock_…)은 이미 본 문제
-    push(a.concept_key, { q: a.question_key, at: a.answered_at, date: a.study_date, level: a.level, correct: a.correct, hint: a.used_hint, conf: a.confidence ?? null, first: n === 0 && !a.question_key.startsWith('mock_'), mode: a.mode, ms: a.time_ms, cause: a.error_cause ?? null })
+    push(a.concept_key, { q: a.question_key, at: a.answered_at, date: a.study_date, level: a.level, correct: a.correct, hint: a.used_hint, conf: a.confidence ?? null, first: n === 0 && !a.question_key.startsWith('mock_'), mode: a.mode, ms: a.time_ms, cause: a.error_cause ?? null, ...(last ? { rest: diffDays(a.study_date, last) } : {}), ...(a.chosen == null && !a.correct ? { blank: true } : {}) })
   }
   // 같은 회차를 다시 본 경우 첫 응시만 '처음 보는 문제'
   const taken = new Set<string>()
@@ -108,13 +113,15 @@ export function evidenceByConcept(attempts: KhAttempt[], mocks: KhMockAttempt[])
     }
   }
   for (const xs of by.values()) xs.sort((a, b) => a.at.localeCompare(b.at))
-  return { byConcept: by, seen }
+  return { byConcept: by, seen, lastOn }
 }
 export const mockQKey = (round: string, no: number) => `mock_${round}_${no}`
 
 // ───────── 단계 판정 ─────────
 export const PASS_WINDOW = 5
 export const PASS_NEED = 4
+/** 내려간 단계를 되찾을 때만: 이만큼(일) 안 본 문제를 확신하고 맞히면 새 문제처럼 인정 (새 단계는 새 문제로만 통과) */
+export const OLD_DAYS = 7
 export interface LevelState {
   level: number
   verified: number
@@ -127,13 +134,14 @@ export function replayLevel(ev: Ev[], pool: (level: number) => number): LevelSta
   let verified = 0
   let miss = 0 // 연속으로 틀리거나 찍음
   let wrongRun = 0 // 지금 단계 이하에서 연속 오답
+  let peak = 0 // 지금까지 통과했던 가장 높은 단계 (내려갔다가 다시 올라올 때는 그 단계까지 2문제씩)
   let back = false // 내려갔다가 다시 올라오는 중
-  let win: { lv: number; v: number; quick: boolean }[] = []
+  let win: { lv: number; v: number; quick: boolean; old?: boolean }[] = []
   const needOf = (lv: number) => {
     const n = Math.max(1, Math.min(PASS_WINDOW, pool(lv)))
-    return back ? Math.min(2, n) : n >= PASS_WINDOW ? PASS_NEED : Math.ceil(n * 0.8)
+    return back || lv <= peak ? Math.min(2, n) : n >= PASS_WINDOW ? PASS_NEED : Math.ceil(n * 0.8)
   }
-  const recent = () => win.filter((x) => x.lv >= level).slice(-PASS_WINDOW)
+  const recent = () => win.filter((x) => x.lv >= level && (!x.old || level <= peak)).slice(-PASS_WINDOW)
   const scoreOf = (xs: typeof win) => xs.filter((x) => x.v === 1).length + Math.min(1, xs.filter((x) => x.v === 0.5).length * 0.5)
   const settle = () => {
     for (let guard = 0; guard < 4; guard++) {
@@ -143,6 +151,7 @@ export function replayLevel(ev: Ev[], pool: (level: number) => number): LevelSta
       const above = cur.filter((x) => x.lv > level && x.v === 1).length >= 2
       if (scoreOf(cur) < needOf(level) && !quick && !above) return
       verified = Math.max(verified, level)
+      peak = Math.max(peak, verified)
       back = false
       if (level === 4) return
       level += 1
@@ -159,10 +168,13 @@ export function replayLevel(ev: Ev[], pool: (level: number) => number): LevelSta
         win.push({ lv: e.level, v: solid(e) ? 1 : e.correct && e.conf !== 'guess' ? 0.5 : 0, quick: e.ms != null && e.ms > 0 && e.ms <= (LIMIT_MS[e.level] ?? 60_000) * 0.6 })
         settle()
       }
+    } else if (solid(e) && (e.rest ?? 0) >= OLD_DAYS && level <= peak && e.level >= level) {
+      win.push({ lv: e.level, v: 1, quick: false, old: true })
+      settle()
     } else if (!e.correct && e.mode !== 'mock' && e.level <= Math.max(verified, level)) {
-      // 전에 본 문제까지 틀렸으면 그 난이도부터 다시
-      level = Math.min(level, Math.max(1, e.level))
-      verified = Math.min(verified, e.level - 1)
+      // 전에 본 문제까지 틀렸으면 그 난이도부터 다시. 한 번 막혔다고 여러 단계를 잃지는 않게 한 단계씩만 내려감
+      level = Math.max(1, Math.min(level, Math.max(e.level, level - 1)))
+      verified = Math.min(verified, level - 1)
       win = []
       back = true
     }
@@ -396,11 +408,14 @@ const rate = (xs: { correct: boolean }[]): Rate => {
   const c = xs.filter((x) => x.correct).length
   return { n: xs.length, correct: c, pct: xs.length ? Math.round((c / xs.length) * 1000) / 10 : null }
 }
+/** 최근 답 가운데 아직 모르는 것(찍음·오답·고르지 못함)의 비율 */
+export const missOf = (k: Skill) => (k.n ? (k.guess + k.wrong + k.blank) / k.n : 0)
 export interface HistoryModel {
   today: string
   list: CM[]
   byKey: Map<string, CM>
   seen: Map<string, number>
+  lastOn: Map<string, string> // 문제마다 마지막으로 푼 날
   units: UnitView[]
   unitMap: Map<string, UnitView>
   due: CM[] // 오늘까지 복습할 개념 (우선순위 순)
@@ -439,14 +454,15 @@ export interface Skill {
   sure: number // 힌트 없이 확신하고 맞힘
   unsure: number // 헷갈렸거나 힌트를 보고 맞힘
   guess: number // 찍어서 맞힘
-  wrong: number
+  wrong: number // 골랐지만 틀림
+  blank: number // 답을 고르지 않음 (시간이 다 됨 · ‘모르겠어요’)
 }
 export const SKILL_SPAN = 100
 export function skillOf(attempts: KhAttempt[]): Skill {
   const xs = attempts.filter((a) => a.confidence && !a.question_key.startsWith('mock_')).slice(-SKILL_SPAN)
-  const r: Skill = { n: xs.length, sure: 0, unsure: 0, guess: 0, wrong: 0 }
+  const r: Skill = { n: xs.length, sure: 0, unsure: 0, guess: 0, wrong: 0, blank: 0 }
   for (const a of xs) {
-    if (!a.correct) r.wrong += 1
+    if (!a.correct) r[a.chosen == null ? 'blank' : 'wrong'] += 1
     else if (a.confidence === 'guess') r.guess += 1
     else if (a.confidence === 'unsure' || a.used_hint) r.unsure += 1
     else r.sure += 1
@@ -499,7 +515,7 @@ export function mixupsOf(attempts: KhAttempt[], cat: Catalog, today: string): Mi
 
 export function buildHistoryModel(input: { cat: Catalog; attempts: KhAttempt[]; mocks: KhMockAttempt[]; progress: Map<string, KhProgress>; unitProg: Map<string, KhUnitProgress>; sessions: KhSession[]; today: string }): HistoryModel {
   const { cat, attempts, mocks, progress, unitProg, sessions, today } = input
-  const { byConcept, seen } = evidenceByConcept(attempts, mocks)
+  const { byConcept, seen, lastOn } = evidenceByConcept(attempts, mocks)
   const list = cat.concepts.map((c) => buildConceptModel(c, byConcept.get(c.concept_key) ?? [], cat, seen, progress.get(c.concept_key)))
   const byKey = new Map(list.map((m) => [m.key, m]))
   const previewed = previewedUnits(sessions)
@@ -511,6 +527,7 @@ export function buildHistoryModel(input: { cat: Catalog; attempts: KhAttempt[]; 
     list,
     byKey,
     seen,
+    lastOn,
     units,
     unitMap: new Map(units.map((u) => [u.key, u])),
     due: list.filter((m) => isDueOn(m, today) && hasMaterial(cat, m.key)).sort(dueOrder),

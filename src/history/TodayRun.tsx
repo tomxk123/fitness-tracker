@@ -1,22 +1,20 @@
 // 오늘의 학습 진행 — 버튼 하나로 계획 항목을 순서대로. 새로고침하거나 앱을 꺼도 같은 자리에서 이어짐
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { Check, ChevronDown, X } from 'lucide-react'
-import { cx } from '../components/ui'
-import { addDays, fmtMD } from '../lib/date'
+import { Check, X } from 'lucide-react'
 import { EXAM_PAST, UNIT_DEF_MAP } from './curriculum'
 import { OUTLINE } from './content/outline'
 import { cardQuestion } from './cards'
-import { nextDrill } from './drill'
+import { nextDrill, recheckTargets, servedBefore } from './drill'
 import { CardsStep, CompareStep, LessonPage, PlainConcept, flowLine } from './learn'
-import { STATUS_LABEL, type CM } from './model'
 import { EXAM_MIN, newAttempt } from './mock'
-import { defaultMinutes, newConcepts, planRows } from './plan'
+import { defaultMinutes, planRows } from './plan'
 import { useTodayPlan } from './useTodayPlan'
 import { EMPTY_STATE, openSession, useHistory } from './useHistory'
 import { Bullets, KeywordCards, LinkFlow, StoryView, TimelineList, outlineKeywords, outlineRelations, quickLines, unitEntries } from './lesson'
 import { QuizRunner } from './quiz'
-import { ExitButton, Focus, LoadingPage, Panel, PanelHead, Problem, SaveLine, SkillBar, useGate } from './ui'
+import { SessionResult } from './SessionResult'
+import { ExitButton, Focus, LoadingPage, Problem, SaveLine, useGate } from './ui'
 import { useActiveSeconds } from './useActiveSeconds'
 import type { KhMode, KhSession, PlanItem, QResult, SessionState } from './types'
 
@@ -118,7 +116,8 @@ function Runner({ session }: { session: KhSession }) {
   const concept = useCallback((k: string) => hRef.current.catalog.conceptMap.get(k)?.title ?? '', [])
 
   const persist = useCallback(
-    (next: SessionState, extra?: Partial<KhSession>) => {
+    (to: SessionState, extra?: Partial<KhSession>) => {
+      const next = { ...to, auto: hRef.current.auto } // 자동 암기 모드 설정도 함께 저장 → 다른 기기에서 그대로
       stateRef.current = next
       setState(next)
       hRef.current.patchSession(session.id, { state: next, ...extra })
@@ -157,6 +156,9 @@ function Runner({ session }: { session: KhSession }) {
 
   const advance = () => advanceFrom(state.idx)
   const rows = useMemo(() => planRows(plan, title, concept), [plan, title, concept])
+  // 앞 단계까지 푼 문제 (지금 단계에서 답하는 동안에는 바뀌지 않음)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const past = useMemo(() => servedBefore(plan, state, state.idx, h.catalog), [plan, state.idx, h.catalog])
   // 모든 단계를 지났는데 마침 표시만 빠진 경우 (저장이 중간에 끊김) → 마친 것으로 정리
   const over = state.idx >= plan.length
   useEffect(() => {
@@ -185,7 +187,10 @@ function Runner({ session }: { session: KhSession }) {
       </ol>
     </div>
   )
-  const nextItem = plan[state.idx + 1]
+  // 다시 확인할 것이 없으면 그 단계는 저절로 건너뛰므로 그다음 단계 이름을 보여 줌
+  const isRecheck = (p?: PlanItem) => p?.kind === 'drill' && p.role === 'recheck'
+  const skip = isRecheck(plan[state.idx + 1]) && !recheckTargets(servedBefore(plan, state, state.idx + 1, h.catalog), 1).length
+  const nextItem = plan[state.idx + (skip ? 2 : 1)]
   const nextLabel = !nextItem ? '오늘 학습 마치기' : item.kind === 'learn' ? '바로 문제 풀어 보기' : nextItem.kind === 'learn' ? '다음 개념 배우기' : `다음: ${itemName(nextItem, title, concept)}`
   const newKeys = plan.flatMap((p) => (p.kind === 'learn' && !p.again === !(item.kind === 'learn' && item.again) ? [p.concept_key] : []))
 
@@ -198,6 +203,8 @@ function Runner({ session }: { session: KhSession }) {
     const reserved = new Set(plan.flatMap((p, j) => (p.kind === 'quiz' && j !== i ? p.questions : [])))
     const drill = item.kind === 'drill' ? item : null
     const base = item.kind === 'quiz' ? item.questions : []
+    const closing = drill?.role === 'recheck'
+    const goal = closing ? recheckTargets(past, drill.n).length : (drill?.n ?? 0)
     return (
       <QuizRunner
         key={i}
@@ -207,12 +214,15 @@ function Runner({ session }: { session: KhSession }) {
         mode={item.mode}
         sessionId={session.id}
         reserved={reserved}
-        header={(pos, n) => (drill ? header(drill.role === 'first' ? drill.title : '섞어서 다시', drill.role === 'first' ? `${pos}번째 문제` : `${pos} / ${Math.max(pos, drill.n)}`) : header(item.title || MODE_NAME[item.mode], n ? `${pos} / ${n}` : undefined))}
+        past={past}
+        recheck={plan.slice(i + 1).some(isRecheck)}
+        closing={closing}
+        header={(pos, n) => (drill ? header(drill.role === 'mix' ? '섞어서 다시' : drill.title, drill.role === 'first' ? `${pos}번째 문제` : `${pos} / ${Math.max(pos, goal)}`) : header(item.title || MODE_NAME[item.mode], n ? `${pos} / ${n}` : undefined))}
         onResult={(k, r) => persist({ ...stateRef.current, results: { ...stateRef.current.results, [prefix + k]: r } })}
         onOrder={(ord) => persist({ ...stateRef.current, order: { ...stateRef.current.order, [i]: ord } })}
         onDone={advance}
         doneLabel={nextLabel}
-        pickNext={drill ? (order, res) => nextDrill(drill, order, res, { cat: h.catalog, model: h.model, avoid: reserved }) : undefined}
+        pickNext={drill ? (order, res) => nextDrill(drill, order, res, { cat: h.catalog, model: h.model, avoid: reserved, past }) : undefined}
       />
     )
   }
@@ -223,7 +233,7 @@ function Runner({ session }: { session: KhSession }) {
     const prefix = `${i}#`
     const marks: Record<string, boolean> = {}
     for (const [k, v] of Object.entries(state.cards ?? {})) if (k.startsWith(prefix)) marks[k.slice(prefix.length)] = v
-    return <CardsStep key={i} cat={h.catalog} cards={item.cards} results={marks} header={(count) => header(item.title, count || undefined)} nextLabel={nextLabel} onResult={(id, ok) => persist({ ...stateRef.current, cards: { ...stateRef.current.cards, [prefix + id]: ok } })} onDone={advance} />
+    return <CardsStep key={i} auto={h.auto.on} cat={h.catalog} cards={item.cards} results={marks} header={(count) => header(item.title, count || undefined)} nextLabel={nextLabel} onResult={(id, ok) => persist({ ...stateRef.current, cards: { ...stateRef.current.cards, [prefix + id]: ok } })} onDone={advance} />
   }
   if (item.kind === 'compare') return <CompareStep key={state.idx} cat={h.catalog} mix={item} header={header('헷갈린 것 비교')} nextLabel={nextItem?.kind === 'quiz' ? '구별하는 문제 풀기' : nextLabel} onDone={advance} />
   if (item.kind === 'past') return <PastStep session={session} header={header} nextLabel={nextLabel} onDone={advance} />
@@ -550,125 +560,5 @@ function MockStep({ item, session, header, nextLabel, onDone }: { item: Extract<
         <p className="st-body mt-3">50문항을 80분 안에 풀어요. 시대와 유형은 알려 주지 않고, 시간이 끝나면 자동으로 제출돼요. 중간에 나가도 시간은 계속 흘러요.</p>
       )}
     </Focus>
-  )
-}
-
-/** 오늘의 학습 결과: 무엇을 새로 배웠고, 무엇을 정말 아는지 */
-export function SessionResult({ session }: { session: KhSession }) {
-  const h = useHistory()
-  const nav = useNavigate()
-  const { model, catalog, today } = h
-  const [more, setMore] = useState(false)
-  const title = (k: string) => model.unitMap.get(k)?.title ?? UNIT_DEF_MAP.get(k)?.title ?? k
-  const rs = useMemo(() => Object.entries(session.state.results).map(([k, r]) => ({ key: k.slice(k.indexOf(':') + 1), r })), [session.state.results])
-  const n = rs.length
-  const sure = rs.filter((x) => x.r.correct && !x.r.hint && x.r.confidence !== 'guess' && x.r.confidence !== 'unsure').length
-  const guess = rs.filter((x) => x.r.correct && x.r.confidence === 'guess').length
-  const wrong = rs.filter((x) => !x.r.correct)
-  const unsure = n - sure - guess - wrong.length
-  // 끝까지 간 항목만 (중간에 마친 학습은 배운 데까지)
-  const passed = session.plan.filter((_, i) => i < session.state.idx || session.status === 'done')
-  const learned = [...new Set(passed.flatMap((p) => (p.kind === 'learn' && !p.again ? [p.concept_key] : [])))]
-  const relearned = [...new Set(passed.flatMap((p) => (p.kind === 'learn' && p.again ? [p.concept_key] : [])))]
-  const oldUnits = [...new Set(passed.flatMap((p) => (p.kind === 'quiz' && p.mode === 'check' && p.unit_key ? [p.unit_key] : p.kind === 'preview' ? [p.unit_key] : [])))]
-  const concepts = useMemo(() => {
-    const ks = new Set<string>()
-    for (const x of rs) {
-      const q = catalog.qmap.get(x.key)
-      if (q) ks.add(q.concept_key)
-    }
-    return [...ks].map((k) => model.byKey.get(k)).filter((m): m is CM => !!m)
-  }, [rs, catalog, model])
-  const tomorrow = addDays(today, 1)
-  const dueTomorrow = model.list.filter((m) => m.box > 0 && m.due && m.due <= tomorrow).length
-  const next = newConcepts(model, catalog)[0]
-  const name = (k: string) => catalog.conceptMap.get(k)?.title ?? ''
-  const facts: [string, string, string][] = [
-    ['외운 개념', `${model.memorized}개`, '다른 날 다시 확신하고 맞힌 개념만 세요'],
-    ['내일 복습', `${dueTomorrow}개`, ''],
-    ['다음에 배울 개념', next ? next.c.title : '모두 배웠어요', next ? title(next.c.unit_key) : ''],
-  ]
-  return (
-    <div className="st-page mx-auto max-w-2xl space-y-4">
-      <SaveLine />
-      <div>
-        <h1 className="pt-2 text-[26px] font-bold leading-tight">오늘 학습을 마쳤어요</h1>
-        <p className="st-sub mt-1.5 text-[16px] leading-relaxed">
-          {learned.length || relearned.length ? `${[learned.length ? `새 개념 ${learned.length}개를 배웠고` : '', relearned.length ? `지난 개념 ${relearned.length}개를 설명부터 다시 봤어요` : ''].filter(Boolean).join(' ').replace(/배웠고$/, '배웠어요')}. ${[...learned, ...relearned].slice(0, 4).map(name).filter(Boolean).join(', ')}${learned.length + relearned.length > 4 ? ' 등' : ''}` : oldUnits.length ? `‘${oldUnits.map(title).join('’, ‘')}’을 공부했어요` : n ? '배운 내용을 다시 확인했어요' : '계획한 학습을 모두 끝냈어요'}
-        </p>
-      </div>
-      {n > 0 && (
-        <Panel>
-          <PanelHead title={`푼 문제 ${n}개 중 확신하고 맞힌 문제 ${sure}개`} sub="찍어서 맞힌 문제는 실력으로 세지 않고 새 문제로 다시 확인해요" />
-          <SkillBar skill={{ n, sure, unsure, guess, wrong: wrong.length }} />
-        </Panel>
-      )}
-      <Panel>
-        <dl>
-          {facts.map(([k, v, note]) => (
-            <div key={k} className="flex items-baseline justify-between gap-4 border-t py-3 first:border-t-0 first:pt-0 last:pb-0" style={{ borderColor: 'var(--st-line)' }}>
-              <dt>
-                <span className="text-[16px]">{k}</span>
-                {note && <span className="st-sub block text-[14px]">{note}</span>}
-              </dt>
-              <dd className="text-right text-[18px] font-bold leading-snug">{v}</dd>
-            </div>
-          ))}
-        </dl>
-      </Panel>
-      <div className="grid gap-2 sm:grid-cols-2">
-        <button className="st-btn-main" onClick={() => nav('/study')}>
-          공부 화면으로
-        </button>
-        <button className="st-btn" onClick={() => nav('/study#time')}>
-          조금 더 공부하기
-        </button>
-      </div>
-      {wrong.length > 0 && (
-        <Panel>
-          <PanelHead title={`틀린 문제 ${wrong.length}개`} sub="내일 복습에 새 문제로 다시 나와요" />
-          <ul className="space-y-4">
-            {wrong.slice(0, more ? 999 : 5).map(({ key }, i) => {
-              const q = catalog.qmap.get(key)
-              return q ? (
-                <li key={key + i} className="border-t pt-4 first:border-t-0 first:pt-0" style={{ borderColor: 'var(--st-line)' }}>
-                  <p className="whitespace-pre-line text-[16px] font-semibold leading-relaxed">{q.stem}</p>
-                  <p className="mt-1 text-[16px]" style={{ color: 'var(--st-green)' }}>
-                    정답 {q.answer}
-                  </p>
-                  <p className="st-sub mt-1 text-[15px] leading-relaxed">{q.explanation}</p>
-                </li>
-              ) : null
-            })}
-          </ul>
-          {wrong.length > 5 && !more && (
-            <button className="st-link mt-1" onClick={() => setMore(true)}>
-              {wrong.length - 5}개 더 보기
-            </button>
-          )}
-        </Panel>
-      )}
-      {concepts.length > 0 && (
-        <details className="st-panel group">
-          <summary className="flex min-h-[32px] items-center text-[17px] font-bold">
-            오늘 다룬 개념 {concepts.length}개
-            <ChevronDown size={20} className="ml-auto transition-transform group-open:rotate-180" style={{ color: 'var(--st-sub)' }} aria-hidden />
-          </summary>
-          <ul className="mt-2">
-            {concepts.map((m) => (
-              <li key={m.key}>
-                <Link to={`/history/practice?concept=${m.key}`} className="st-row text-[16px]">
-                  <span className="min-w-0 flex-1 leading-snug">
-                    {m.c.title}
-                    {m.due && <span className="st-sub block text-[14px] tabular-nums">다음 복습 {fmtMD(m.due)}</span>}
-                  </span>
-                  <span className={cx('st-tag', m.memorized || m.status === 'mastered' ? 'st-tag-green' : m.weak ? 'st-tag-red' : '')}>{m.status === 'mastered' ? STATUS_LABEL.mastered : m.memorized ? '외움' : STATUS_LABEL[m.status]}</span>
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </details>
-      )}
-    </div>
   )
 }

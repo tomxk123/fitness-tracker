@@ -9,8 +9,10 @@
 //   * 기억하기 쉬운 한 줄
 //   = 내장 요약(outline)의 카드 이름들      ^ 내장 연표의 연도들
 //   [종류] 이름: 문장 | 문장 #태그 | #태그    그 대상에만 맞는 사실 (같은 태그끼리는 서로 오답으로 쓰지 않음)
+//   ~ 짧은 말 | 짧은 말                       바로 위 사실들을 외우기 쉽게 줄인 말 (같은 순서). 화면에서는 '부여 → 12월 → 영고'처럼 이름을 앞에 붙임
 //   > 이름| 이름 없이 추론하게 하는 단서
 //   x A / B : 헷갈리는 둘의 차이
+//   & A / B : 둘 다에 맞는 공통점
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -33,7 +35,7 @@ for (const f of readdirSync(dir).filter((x) => x.endsWith('.txt')).sort()) {
       if (l.startsWith('@@ ')) unit = l.slice(3).trim()
       else if (l.startsWith('# ')) {
         const [key, title, category, imp] = l.slice(2).split('|').map((x) => x.trim())
-        cur = { key, unit, title, category, importance: Number(imp), story: [], words: [], must: [], tip: '', cards: [], years: [], who: [], mix: [] }
+        cur = { key, unit, title, category, importance: Number(imp), story: [], words: [], must: [], tip: '', cards: [], years: [], who: [], mix: [], both: [] }
         if (!/^[a-z0-9_]{3,60}$/.test(key)) err('개념 키 형식')
         if (!CATS.includes(category)) err('분류')
         if (![1, 2, 3].includes(cur.importance)) err('중요도')
@@ -70,6 +72,19 @@ for (const f of readdirSync(dir).filter((x) => x.endsWith('.txt')).sort()) {
           if (s[0].length > 62) err(`문장이 김 (${s[0].length})`)
         }
         cur.who.push({ k: m[1], n: m[2], s: says, c: [], ...(also.length ? { x: also } : {}) })
+      } else if (l.startsWith('~ ')) {
+        const w = cur.who.at(-1)
+        const h = l.slice(2).split(' | ').map((x) => x.trim())
+        if (!w || w.h) err('줄인 말은 사실 바로 아래에 한 줄')
+        else if (h.length !== w.s.length) err(`줄인 말 ${h.length}개, 사실 ${w.s.length}개`)
+        else {
+          for (const x of h) if (!x || x.length > 32 || x.includes(w.n)) err(`줄인 말을 고치세요: ${x}`)
+          w.h = h
+        }
+      } else if (l.startsWith('& ')) {
+        const m2 = /^& (.+?) \/ (.+?) : (.+)$/.exec(l)
+        if (!m2) err('공통점 형식')
+        else cur.both.push({ of: [m2[1], m2[2]], t: m2[3] })
       } else if (l.startsWith('> ')) {
         const [name, ...rest] = l.slice(2).split('| ')
         const w = cur.who.find((x) => x.n === name)
@@ -93,7 +108,10 @@ for (const x of lessons) {
   if (!x.words.length) e('낱말 풀이 없음')
   if (!x.tip) e('기억 한 줄 없음')
   if (!x.who.length) e('대상 없음')
+  for (const w of x.who) if (!w.h) e(`${w.n}: 줄인 말(~)이 없음`)
 }
+const names = new Set(lessons.flatMap((x) => x.who.map((w) => w.n)))
+for (const x of lessons) for (const b of x.both) for (const n of b.of) if (!names.has(n)) errors.push(`${x.key}: 공통점의 이름을 찾지 못함 — ${n}`)
 if (errors.length) {
   console.error(errors.join('\n'))
   process.exit(1)
@@ -105,6 +123,7 @@ export interface LessonSubject {
   k: string // 종류 (왕 · 나라 · 사건 …)
   n: string // 이름
   s: string[][] // [그 대상에만 맞는 문장, …겹침 표시]
+  h: string[] // s와 같은 순서로, 외우기 쉽게 줄인 말 (이름 뒤에 화살표로 붙여 보여 줌)
   c: string[] // 이름 없이 추론하게 하는 단서
   x?: string[] // 이 대상에도 맞는 사실의 표시 (그 문장을 오답으로 쓰지 않음)
 }
@@ -122,11 +141,12 @@ export interface Lesson {
   years: number[] // 내장 연표의 연도
   who: LessonSubject[]
   mix: { of: string[]; diff: string }[] // 헷갈리는 짝과 차이
+  both: { of: string[]; t: string }[] // 두 대상에 모두 맞는 공통점
 }
 export const LESSONS: Lesson[] = JSON.parse(${JSON.stringify(JSON.stringify(lessons)).replace(/\u2028|\u2029/g, '')})
 `
 writeFileSync(join(root, 'src/history/content/lessons.ts'), out)
-console.log(`단원 ${units.size} · 개념 ${lessons.length} · 대상 ${lessons.reduce((a, x) => a + x.who.length, 0)} · 사실 ${lessons.reduce((a, x) => a + x.who.reduce((b, w) => b + w.s.length, 0), 0)} · 단서 ${lessons.reduce((a, x) => a + x.who.reduce((b, w) => b + w.c.length, 0), 0)} · 비교 ${lessons.reduce((a, x) => a + x.mix.length, 0)} · ${(out.length / 1024).toFixed(0)}KB`)
+console.log(`단원 ${units.size} · 개념 ${lessons.length} · 대상 ${lessons.reduce((a, x) => a + x.who.length, 0)} · 사실 ${lessons.reduce((a, x) => a + x.who.reduce((b, w) => b + w.s.length, 0), 0)} · 단서 ${lessons.reduce((a, x) => a + x.who.reduce((b, w) => b + w.c.length, 0), 0)} · 비교 ${lessons.reduce((a, x) => a + x.mix.length, 0)} · 공통점 ${lessons.reduce((a, x) => a + x.both.length, 0)} · ${(out.length / 1024).toFixed(0)}KB`)
 
 // 문제 생성기로 실제로 만들어 보고 개념별·난이도별 문제 수를 적어 둠 (DB의 kh_site_stock 에 올려 ChatGPT가 모자란 문제를 계산하는 데 씀)
 const { createServer } = await import('vite')

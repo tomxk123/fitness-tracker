@@ -90,6 +90,14 @@ select public.kh_chatgpt_todo();
 
 \`state\`의 뜻: \`new\` 안 배움, \`learning\` 익히는 중, \`weak\` 약함, \`site_high\` 숙달, \`confirmed\` 모의고사에서도 확인됨.
 
+### 풀이 기록(\`kh_attempts\`) 읽는 법
+
+| 열 | 뜻 |
+|---|---|
+| \`correct\`, \`confidence\` | \`sure\` 확실해요, \`unsure\` 헷갈려요, \`guess\` 찍었어요. 힌트 없이 확신하고 맞힌 답만 실력으로 셈 |
+| \`chosen\`이 비어 있음 | 답을 고르지 못하고 정답을 본 문제. \`error_cause\`가 \`time\`이면 시간 초과, \`concept\`이면 '모르겠어요'를 누른 것 |
+| \`time_limit_ms\` | 자동 암기 모드에서 준 생각할 시간. 비어 있으면 시간 제한 없이 푼 문제 |
+
 ## 3. 매일 자동 문제 보충 요청문
 
 ChatGPT 예약 작업(매일 오전 8시)의 글을 이것으로 바꿔 주세요. \`docs/korean-history-daily-prompt.txt\`와 같고, 사이트의 **공부 화면 > 더 보기 > 매일 자동으로 문제 채우기**를 눌러도 복사돼요.

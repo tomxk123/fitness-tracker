@@ -12,9 +12,10 @@ import { indexLessons, makeGen, type Gen, type LessonIndex } from './gen'
 import { LIMIT_MS, buildHistoryModel, evidenceByConcept, buildConceptModel, type CM, type HistoryModel } from './model'
 import { speedsOf, type DayMinutes, type Speeds } from './plan'
 import { Q_COLS, WEEKEND_LOCAL, caps, setCaps, fetchPaged, loadMockQuestions, mergeOp, runOp, type Op } from './api'
+import { answerPace, latestAuto, loadAuto, normAuto, storeAuto } from './auto'
 import { coachRowsOf } from './coach'
 import { stockSig, syncRows, type StockRow } from './sync'
-import type { KhAttempt, KhConcept, KhMockAttempt, KhMockQuestion, KhMockRound, KhMockStat, KhMode, KhProgress, KhQuestion, KhSession, KhSettings, KhUnitProgress, PlanItem, SessionState } from './types'
+import type { AutoCfg, KhAttempt, KhConcept, KhMockAttempt, KhMockQuestion, KhMockRound, KhMockStat, KhMode, KhProgress, KhQuestion, KhSession, KhSettings, KhUnitProgress, OutKind, PlanItem, SessionState } from './types'
 
 export const EMPTY_STATE: SessionState = { idx: 0, qidx: 0, results: {}, extra: {}, order: {}, sec: {}, cards: {} }
 
@@ -49,6 +50,9 @@ interface HistoryCtx {
   sessions: KhSession[]
   goal: KhSettings // 저장된 설정 + 기본 목표
   minutesOf: DayMinutes
+  auto: AutoCfg // 자동 암기 모드 설정
+  setAuto: (patch: Partial<AutoCfg>) => void
+  pace: number // 내 풀이 속도 (긴 문제의 시간을 정할 때)
   mockReady: boolean // 15 SQL
   stockReady: boolean // 16 SQL (ChatGPT가 모자란 문제를 새 기준으로 계산)
   mockRounds: MockRoundView[]
@@ -56,7 +60,8 @@ interface HistoryCtx {
   save: OutboxStatus
   retrySave: () => void
   reload: (full?: boolean) => Promise<void>
-  answer: (q: KhQuestion, chosen: string, o: { hint: boolean; confidence: Confidence | null; mode: KhMode; sessionId: string | null; ms: number }) => AnswerResult
+  /** chosen이 null이면 답을 고르지 않고 정답을 본 것 (out = 까닭). limit = 생각할 시간에 끝이 있었으면 그 시간(ms) */
+  answer: (q: KhQuestion, chosen: string | null, o: { hint: boolean; confidence: Confidence | null; mode: KhMode; sessionId: string | null; ms: number; limit?: number | null; out?: OutKind }) => AnswerResult
   setCause: (attemptId: string, cause: ErrorCause) => void
   setStage: (unitKey: string, stage: number) => void
   startSession: (plan: PlanItem[], minutes: number) => Promise<KhSession>
@@ -352,11 +357,13 @@ export function HistoryProvider({ children }: { children: ReactNode }) {
   }, [ownSig, site, db.concepts])
   const catalog = useMemo(() => buildCatalog(builtin ?? EMPTY_SET, db, mockQs, site ? { ...site, own: new Set(ownKey.split(',').filter(Boolean)) } : null), [builtin, db, mockQs, site, ownKey])
   const model = useMemo(() => buildHistoryModel({ cat: catalog, attempts: data.attempts, mocks: data.mocks, progress: data.progress, unitProg: data.unitProg, sessions: data.sessions, today }), [catalog, data, today])
-  const speeds = useMemo(() => speedsOf(data.attempts, data.sessions), [data.attempts, data.sessions])
+  const [localAuto, setLocalAuto] = useState(loadAuto)
+  const auto = useMemo(() => latestAuto(localAuto, data.sessions), [localAuto, data.sessions])
+  const speeds = useMemo(() => speedsOf(data.attempts, data.sessions, auto.on), [data.attempts, data.sessions, auto.on])
   const goal = useMemo(() => effectiveGoal(data.settings), [data.settings])
   const minutesOf = useMemo<DayMinutes>(() => ({ weekday: goal.daily_minutes, weekend: goal.weekend_minutes ?? 120 }), [goal])
-  const live = useRef({ catalog, model, goal })
-  live.current = { catalog, model, goal }
+  const live = useRef({ catalog, model, goal, auto })
+  live.current = { catalog, model, goal, auto }
 
   // 기본 탑재 자료가 DB에 없으면 한 번 등록 (ChatGPT가 기존 개념 키를 볼 수 있도록) — 이미 있는 키는 건드리지 않음
   // 16 SQL 이후에는 51단원의 개념 목록과, 사이트가 만드는 문제 수도 올려서 ChatGPT가 모자란 문제만 만들게 함
@@ -398,6 +405,8 @@ export function HistoryProvider({ children }: { children: ReactNode }) {
 
   // 배운 개념의 문제를 한가할 때 조금씩 미리 만들어 둠 (문제를 고를 때 화면이 멈추지 않도록)
   const [warm, setWarm] = useState(false)
+  // 문제 글을 찾아봐야 해서, 문제를 만들어 둔 다음에 계산
+  const pace = useMemo(() => (warm ? answerPace(data.attempts, catalog) : 1), [warm, data.attempts, catalog])
   useEffect(() => {
     if (!ready || loading || !site) return
     let stop = false
@@ -463,8 +472,9 @@ export function HistoryProvider({ children }: { children: ReactNode }) {
       const confused = correct || rival ? null : confusedConcept(q, chosen, cat)
       // 찍어서 틀린 것은 헷갈린 것이 아니라 아직 모르는 것
       const mixedUp = o.confidence === 'guess' ? null : (rival ?? confused?.concept_key ?? null)
-      const limit = o.mode === 'real' ? LIMIT_MS[4] : null
-      const cause = causeOf({ correct, hint: o.hint, confidence: o.confidence, timeMs: ms, timeLimitMs: limit, confusedWith: mixedUp, strongConcept: (before?.verified ?? 0) >= 3 || (before?.mastery ?? 0) >= 0.7 })
+      const limit = o.mode === 'real' ? LIMIT_MS[4] : o.limit ? Math.min(600000, Math.max(1000, Math.round(o.limit))) : null
+      // 답을 고르지 않고 정답을 본 것: 시간이 다 됨과 ‘모르겠어요’를 원인으로 나눠 적음
+      const cause = o.out ? (o.out === 'time' ? 'time' : 'concept') : causeOf({ correct, hint: o.hint, confidence: o.confidence, timeMs: ms, timeLimitMs: limit, confusedWith: mixedUp, strongConcept: (before?.verified ?? 0) >= 3 || (before?.mastery ?? 0) >= 0.7 })
       const id = newId()
       const row: KhAttempt = { id, question_key: q.question_key, concept_key: q.concept_key, level: q.level, correct, used_hint: o.hint, chosen, mode: o.mode, session_id: o.sessionId, time_ms: ms, study_date: day, answered_at: now, confidence: o.confidence, error_cause: cause, time_limit_ms: limit }
       push('문제 풀이', { t: 'attempt', row })
@@ -481,6 +491,15 @@ export function HistoryProvider({ children }: { children: ReactNode }) {
     },
     [push, change],
   )
+  /** 자동 암기 모드 설정: 이 기기에 적어 두고, 다음에 저장되는 학습 진행에 함께 실려 다른 기기로 감 (여기서 진행 기록을 고치면 다른 기기의 진도를 덮을 수 있음) */
+  const setAuto = useCallback<HistoryCtx['setAuto']>((patch) => {
+    const cur = live.current.auto
+    // 다른 기기의 시계가 빨라도 방금 바꾼 것이 가장 나중이 되게
+    const at = new Date(Math.max(Date.now(), (Date.parse(cur.at) || 0) + 1)).toISOString()
+    const next = normAuto({ ...cur, ...patch, at })!
+    storeAuto(next)
+    setLocalAuto(next)
+  }, [])
   const setCause = useCallback<HistoryCtx['setCause']>(
     (id, cause) => {
       change((d) => ({ ...d, attempts: d.attempts.map((a) => (a.id === id ? { ...a, error_cause: cause } : a)) }))
@@ -522,7 +541,7 @@ export function HistoryProvider({ children }: { children: ReactNode }) {
         /* 연결이 안 되면 기기에서 먼저 시작 */
       }
       const now = new Date().toISOString()
-      const row: KhSession = { id: newId(), study_date: day, minutes, plan, state: EMPTY_STATE, status: 'in_progress', seconds: 0, started_at: now, finished_at: null, updated_at: now }
+      const row: KhSession = { id: newId(), study_date: day, minutes, plan, state: { ...EMPTY_STATE, auto: live.current.auto }, status: 'in_progress', seconds: 0, started_at: now, finished_at: null, updated_at: now }
       change((d) => ({ ...d, sessions: [...d.sessions, row] }))
       push('오늘의 학습', { t: 'session_new', row })
       return row
@@ -613,6 +632,9 @@ export function HistoryProvider({ children }: { children: ReactNode }) {
       sessions: data.sessions,
       goal,
       minutesOf,
+      auto,
+      setAuto,
+      pace,
       mockReady,
       stockReady,
       mockRounds,
@@ -631,7 +653,7 @@ export function HistoryProvider({ children }: { children: ReactNode }) {
       finishMock,
       saveMockKey,
     }),
-    [ready, loading, builtin, site, siteFailed, opened, mockLoading, error, today, catalog, model, speeds, data, goal, minutesOf, mockReady, stockReady, mockRounds, save, load, answer, setCause, setStage, startSession, patchSession, saveGoal, addMockAttempt, patchMock, finishMock, saveMockKey],
+    [ready, loading, builtin, site, siteFailed, opened, mockLoading, error, today, catalog, model, speeds, data, goal, minutesOf, auto, setAuto, pace, mockReady, stockReady, mockRounds, save, load, answer, setCause, setStage, startSession, patchSession, saveGoal, addMockAttempt, patchMock, finishMock, saveMockKey],
   )
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }

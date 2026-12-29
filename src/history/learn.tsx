@@ -1,7 +1,9 @@
 // 개념 하나씩 배우는 화면 부품: 이야기(원인 → 사건 → 결과) · 낱말 풀이 · 가리고 떠올리기 · 암기카드 · 둘 비교
-import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ChevronDown } from 'lucide-react'
 import { cx } from '../components/ui'
+import { idleAfterTimeout, useAwake, useClock, useOnScreen } from './auto'
+import { readMs } from './core'
 import type { Catalog } from './engine'
 import { contrastOf, mustParts, mustText, type Lesson, type Mix } from './gen'
 import { OUTLINE } from './content/outline'
@@ -250,6 +252,7 @@ interface Face {
   back: ReactNode
   tip: string | null
   title: string
+  ms: [front: number, back: number] // 앞면과 뒷면을 읽는 데 걸리는 시간
 }
 export const cardId = (c: CardRef) => c.join('|')
 export function faceOf(cat: Catalog, ref: CardRef): Face | null {
@@ -285,27 +288,24 @@ export function faceOf(cat: Catalog, ref: CardRef): Face | null {
         </>
       ),
       tip: l.tip,
+      ms: [readMs(p.before + p.after), readMs(p.answer + l.tip)],
     }
   }
   const k = cat.unitMap.get(c.unit_key)?.keywords.find((x) => x.term === id)
-  return k ? { id: cardId(ref), kind, title: c.title, front: k.term, back: `${k.term}: ${k.desc}`, tip: null } : null
+  return k ? { id: cardId(ref), kind, title: c.title, front: k.term, back: `${k.term}: ${k.desc}`, tip: null, ms: [readMs(k.term), readMs(k.desc)] } : null
 }
 
-/** 카드 넘기기: 떠올리기 → 확인 → 스스로 표시. 못 떠올린 카드는 끝에 한 번 더 */
-export function CardsStep({ cat, cards, results, header, nextLabel, onResult, onDone }: { cat: Catalog; cards: CardRef[]; results: Record<string, boolean>; header: (count: string) => ReactNode; nextLabel: string; onResult: (id: string, ok: boolean) => void; onDone: () => void }) {
+/** 카드 넘기기: 떠올리기 → 확인 → 스스로 표시. 못 떠올린 카드는 끝에 한 번 더. auto = 기다리면 저절로 뒤집히고 넘어감 */
+export function CardsStep({ cat, cards, results, header, nextLabel, onResult, onDone, auto }: { cat: Catalog; cards: CardRef[]; results: Record<string, boolean>; header: (count: string) => ReactNode; nextLabel: string; onResult: (id: string, ok: boolean) => void; onDone: () => void; auto?: boolean }) {
   const faces = useMemo(() => cards.map((c) => faceOf(cat, c)).filter((f): f is Face => !!f), [cat, cards])
   const [again, setAgain] = useState<string[]>([]) // 못 떠올려서 끝에 다시 볼 카드
   const [step, setStep] = useState(() => {
     const i = faces.findIndex((f) => !(f.id in results))
     return i < 0 ? faces.length : i
   })
-  const [shown, setShown] = useState(false)
   const list = useMemo(() => [...faces, ...again.map((id) => faces.find((f) => f.id === id)!).filter(Boolean)], [faces, again])
   const f = list[step]
-  useEffect(() => {
-    setShown(false)
-    window.scrollTo({ top: 0 })
-  }, [step])
+  useAwake(!!auto && !!f)
   if (!f) {
     const ok = faces.filter((x) => results[x.id]).length
     const missed = faces.filter((x) => results[x.id] === false)
@@ -336,28 +336,87 @@ export function CardsStep({ cat, cards, results, header, nextLabel, onResult, on
     }
     setStep(step + 1)
   }
+  return <OneCard key={step} f={f} header={header(`${step + 1} / ${list.length}`)} repeat={repeat} auto={!!auto} onMark={mark} />
+}
+
+function OneCard({ f, header, repeat, auto, onMark }: { f: Face; header: ReactNode; repeat: boolean; auto: boolean; onMark: (ok: boolean) => void }) {
+  const [shown, setShown] = useState(false)
+  const [claim, setClaim] = useState(false) // 뒤집기 전에 ‘떠올렸어요’를 눌렀는지
+  const [stay, setStay] = useState(false)
+  const seen = useOnScreen(() => setStay(true))
+  const done = useRef(false)
+  const bar = useRef<HTMLSpanElement>(null)
+  useEffect(() => {
+    window.scrollTo({ top: 0 }) // 요즘 브라우저는 Promise를 돌려주므로 그대로 반환하면 안 됨
+  }, [])
+  const mark = (ok: boolean) => {
+    if (done.current) return // 저절로 넘어가는 것과 누르는 것이 겹쳐도 한 번만
+    done.current = true
+    onMark(ok)
+  }
+  const flip = (ok: boolean) => {
+    if (shown) return
+    setClaim(ok)
+    setShown(true)
+  }
+  useClock({
+    id: auto ? (shown ? 'back' : 'front') : null,
+    ms: !shown ? Math.max(5000, f.ms[0] + 3000) : claim ? 2500 : Math.max(4000, f.ms[1] + 2000),
+    run: seen && !stay,
+    onTick: (spent, total) => {
+      if (bar.current) bar.current.style.transform = `scaleX(${total ? Math.max(0, 1 - spent / total) : 0})`
+    },
+    onLate: () => setStay(true),
+    onEnd: () => {
+      if (shown) return mark(claim)
+      if (idleAfterTimeout()) setStay(true)
+      flip(false)
+    },
+  })
+  const running = auto && !stay
   return (
     <Focus
-      top={header(`${step + 1} / ${list.length}`)}
+      top={
+        <>
+          {header}
+          {auto && (
+            <div className={cx('mt-2.5 h-[7px] overflow-hidden rounded-full', stay && 'invisible')} style={{ background: 'var(--st-soft)' }} aria-hidden>
+              <span ref={bar} className="block h-full w-full origin-left rounded-full" style={{ background: shown ? 'var(--st-learned2)' : 'var(--st-time)', transition: 'transform .2s linear' }} />
+            </div>
+          )}
+        </>
+      }
       bottom={
-        shown ? (
-          <div className="grid grid-cols-2 gap-2">
-            <button className="st-btn min-h-[52px]" onClick={() => mark(false)}>
-              못 떠올렸어요
+        <div>
+          {auto && <p className="st-sub mb-2 text-center text-[14px]">{!running ? '멈췄어요. 직접 눌러 주세요' : shown ? '더 보고 싶으면 카드를 누르세요' : '기다리면 저절로 뒤집혀요'}</p>}
+          {shown ? (
+            <div className="grid grid-cols-2 gap-2">
+              <button className="st-btn min-h-[52px]" onClick={() => mark(false)}>
+                {claim ? '틀렸어요' : '못 떠올렸어요'}
+              </button>
+              <button className="st-btn-main" onClick={() => mark(true)}>
+                {claim ? '맞아요, 다음' : '떠올렸어요'}
+              </button>
+            </div>
+          ) : auto ? (
+            <div className="grid grid-cols-2 gap-2">
+              <button className="st-btn min-h-[52px]" onClick={() => flip(false)}>
+                모르겠어요
+              </button>
+              <button className="st-btn-main" onClick={() => flip(true)}>
+                떠올렸어요
+              </button>
+            </div>
+          ) : (
+            <button className="st-btn-main w-full" onClick={() => flip(false)}>
+              답 확인하기
             </button>
-            <button className="st-btn-main" onClick={() => mark(true)}>
-              떠올렸어요
-            </button>
-          </div>
-        ) : (
-          <button className="st-btn-main w-full" onClick={() => setShown(true)}>
-            답 확인하기
-          </button>
-        )
+          )}
+        </div>
       }
     >
       <SaveLine />
-      <button className="grid min-h-[42dvh] w-full place-items-center rounded-2xl border-2 px-6 py-8 text-center" style={{ borderColor: shown ? 'var(--st-green)' : 'var(--st-line)', background: 'var(--st-card)' }} onClick={() => setShown(true)} aria-live="polite">
+      <button className="grid min-h-[42dvh] w-full place-items-center rounded-2xl border-2 px-6 py-8 text-center" style={{ borderColor: shown ? 'var(--st-green)' : 'var(--st-line)', background: 'var(--st-card)' }} onClick={() => (shown ? setStay(true) : flip(false))} aria-live="polite">
         <span>
           <span className="st-sub block text-[15px]">{repeat ? '한 번 더' : f.title}</span>
           <span className="mt-3 block text-[22px] font-semibold leading-[1.7]" style={{ wordBreak: 'keep-all' }}>

@@ -13,6 +13,7 @@ import { buildDailyPrompt, buildNeedPrompt } from './gptPrompt'
 import { STATUS_LABEL, dueForecast, type HistoryModel } from './model'
 import { EST_ROUNDS, countedMocks, examEstimate, submitted } from './mock'
 import { FINAL_DAYS, LEARN_END, PART_LABEL, PHASE_LABEL, defaultMinutes, firstNewOf, nearestMode, partMinutes, planMinutes, planRows, replan, weakSteps, type Pace } from './plan'
+import { AutoSheet } from './AutoSheet'
 import { ScoreTrend } from './ScoreTrend'
 import { SetupCard } from './SetupCard'
 import { useTodayPlan } from './useTodayPlan'
@@ -71,6 +72,7 @@ function Main() {
       /* 무시 */
     }
   }
+  const [sheet, setSheet] = useState(false)
   const { plan, pace, advice, mix } = useTodayPlan(minutes)
   const title = (k: string) => model.unitMap.get(k)?.title ?? UNIT_DEF_MAP.get(k)?.title ?? k
   const concept = (k: string) => h.catalog.conceptMap.get(k)?.title ?? ''
@@ -99,6 +101,10 @@ function Main() {
   const start = () => nav(open ? '/history/today' : `/history/today?start=1&m=${minutes}`)
   const parts = partMinutes(shown)
   const total = model.units.length
+  const brief =
+    daysLeft === 0
+      ? ['중요한 단원과 약한 단원부터']
+      : [open ? `남은 분량 약 ${leftMin}분` : '', newN ? `새 개념 ${newN}개` : '', againN ? `다시 배우는 개념 ${againN}개` : '', !newN && !againN && !open ? (minutes <= 15 || pace.phase === 'learn' || pace.phase === 'free' ? `${MINUTE_LABEL[minutes]} 학습, 복습 위주` : PHASE_LABEL[pace.phase]) : ''].filter(Boolean)
 
   return (
     <div className="lg:grid lg:grid-cols-[minmax(0,1fr)_24rem] lg:items-start lg:gap-6">
@@ -139,9 +145,23 @@ function Main() {
               </button>
             ))}
           </div>
-          <p className="mt-2 text-[14px] leading-snug" style={{ color: 'var(--st-on2)' }}>
-            {daysLeft === 0 ? '중요한 단원과 약한 단원부터' : [open ? `남은 분량 약 ${leftMin}분` : '', newN ? `새 개념 ${newN}개` : '', againN ? `다시 배우는 개념 ${againN}개` : '', !newN && !againN && !open ? (minutes <= 15 || pace.phase === 'learn' || pace.phase === 'free' ? `${MINUTE_LABEL[minutes]} 학습, 복습 위주` : PHASE_LABEL[pace.phase]) : ''].filter(Boolean).join(', ')}
-          </p>
+          <div className="mt-1.5 flex items-center justify-between gap-3">
+            <p className="min-w-0 text-[14px] leading-snug" style={{ color: 'var(--st-on2)' }}>
+              {brief.map((x, i) => (
+                <span key={x} className="whitespace-nowrap">
+                  {x}
+                  {i < brief.length - 1 && ', '}
+                </span>
+              ))}
+            </p>
+            {daysLeft !== 0 && (
+              <button className="-mr-1 inline-flex min-h-[44px] shrink-0 items-center gap-1 text-[14px] font-semibold" onClick={() => setSheet(true)}>
+                <span className="h-2 w-2 rounded-full" style={{ background: h.auto.on ? 'var(--st-go)' : 'var(--st-on2)' }} aria-hidden />
+                자동 암기 모드 {h.auto.on ? '켜짐' : '꺼짐'}
+                <ChevronRight size={16} style={{ color: 'var(--st-on2)' }} aria-hidden />
+              </button>
+            )}
+          </div>
           {changeOpen && (
             <button
               className="mt-2 min-h-[44px] w-full rounded-xl border text-[16px] font-semibold"
@@ -156,6 +176,7 @@ function Main() {
           )}
         </section>
 
+        {sheet && <AutoSheet onClose={() => setSheet(false)} />}
         <ApplyNotice examDate={goal.exam_date} today={today} when="open" />
         <AbilityPanel pace={pace} />
 

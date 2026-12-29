@@ -13,7 +13,7 @@ import { MINUTE_MODES, UNIT_DEFS } from './curriculum'
 import { OUTLINE } from './content/outline'
 import { hasMaterial, type Catalog } from './engine'
 import { hash } from './gen'
-import { LIMIT_MS, conceptDone, mockQKey, type CM, type HistoryModel, type UnitView } from './model'
+import { LIMIT_MS, conceptDone, missOf, mockQKey, type CM, type HistoryModel, type UnitView } from './model'
 import type { CardRef, KhAttempt, KhMockAttempt, KhMode, KhQuestion, KhSession, PlanItem, PlanPart } from './types'
 
 export const isWeekend = (d: string) => ['토', '일'].includes(weekdayKo(d))
@@ -24,33 +24,53 @@ export interface Speeds {
   read: number // 읽기 자료: 자료에 적힌 시간 대비 실제 비율
 }
 const Q_PRIOR: Record<number, number> = { 1: 20, 2: 26, 3: 50, 4: 80 }
+const Q_AUTO: Record<number, number> = { 1: 14, 2: 18, 3: 42, 4: 80 } // 자동 암기 모드 (시간이 정해져 있고 저절로 넘어감)
 const READ_PRIOR = 0.7
 const CARD_SEC = 9
-/** 풀이 기록으로 내 속도를 추정 (기록이 적으면 기본값 쪽으로) */
-export function speedsOf(attempts: KhAttempt[], sessions: KhSession[]): Speeds {
+/** 풀이 기록으로 내 속도를 추정 (기록이 적으면 기본값 쪽으로). auto = 자동 암기 모드로 공부하는지 */
+export function speedsOf(attempts: KhAttempt[], sessions: KhSession[], auto = false): Speeds {
   const q: Record<number, number> = {}
+  const mine = attempts.filter((a) => !a.question_key.startsWith('mock_'))
   for (const lv of [1, 2, 3, 4]) {
-    const xs = attempts.filter((a) => a.level === lv && a.time_ms != null && a.time_ms > 0 && !a.question_key.startsWith('mock_')).slice(-40)
-    const cap = (LIMIT_MS[lv] / 1000) * 3
+    const quick = auto && lv <= 3
+    const prior = (quick ? Q_AUTO : Q_PRIOR)[lv]
+    const xs = mine.filter((a) => a.level === lv && a.time_ms != null && a.time_ms > 0).slice(-40)
+    const cap = quick ? prior * 1.5 : (LIMIT_MS[lv] / 1000) * 3
     const solve = xs.map((a) => Math.min(cap, a.time_ms! / 1000))
-    const wrong = xs.length ? xs.filter((a) => !a.correct).length / xs.length : 0
-    const mean = solve.length ? solve.reduce((a, b) => a + b, 0) / solve.length + 8 + 17 * wrong : 0
+    const share = (f: (a: KhAttempt) => boolean) => (xs.length ? xs.filter(f).length / xs.length : 0)
+    // 풀고 나서 해설을 보고 넘어가기까지
+    const after = quick ? 3 + 6.5 * share((a) => !(a.correct && a.confidence === 'sure')) : 8 + 17 * share((a) => !a.correct)
+    const mean = solve.length ? solve.reduce((a, b) => a + b, 0) / solve.length + after : 0
     const w = 6
-    q[lv] = Math.round((mean * xs.length + Q_PRIOR[lv] * w) / (xs.length + w))
+    q[lv] = (mean * xs.length + prior * w) / (xs.length + w)
   }
+  // 문제 묶음에 실제로 걸린 시간과 견줘서 맞춤 (같은 모드로 푼 최근 학습만)
+  const levelOf = new Map(mine.slice(-1500).map((a) => [a.question_key, a.level]))
+  let real = 0
+  let guess = 0
   let act = 0
   let base = 0
   let n = 0
   for (const s of sessions.slice(-20)) {
+    const same = (s.state?.auto?.on ?? false) === auto
     s.plan.forEach((p, i) => {
-      const b = 'base' in p ? p.base : undefined
       const t = s.state?.sec?.[i]
-      if (!b || !t || i >= (s.state?.idx ?? 0)) return
+      if (!t || i >= (s.state?.idx ?? 0)) return
+      if ((p.kind === 'quiz' || p.kind === 'drill') && same) {
+        const est = Object.keys(s.state.results).reduce((a, k) => a + (k.startsWith(`${i}:`) ? (q[levelOf.get(k.slice(k.indexOf(':') + 1)) ?? 0] ?? 0) : 0), 0)
+        if (est < 30) return
+        real += Math.min(t, est * 2)
+        guess += est
+      }
+      const b = 'base' in p ? p.base : undefined
+      if (!b) return
       act += Math.min(t, b * 2)
       base += b
       n += 1
     })
   }
+  const k = Math.max(0.6, Math.min(1.6, (real + 600) / (guess + 600)))
+  for (const lv of [1, 2, 3, 4]) q[lv] = Math.round(q[lv] * k * 10) / 10
   const read = Math.max(0.3, Math.min(1.5, (act + READ_PRIOR * 1200) / (base + 1200)))
   return { q, read: n ? read : READ_PRIOR }
 }
@@ -93,7 +113,8 @@ const FIRST_N = 7 // 새 개념 바로 뒤에 푸는 기초 문제 최대 수 (�
 const FIRST_N_FAST = 5 // 시간이 모자랄 때
 const AGAIN_N = 5 // 다시 배우는 개념
 const easySec = (sp: Speeds) => sp.q[1] * 0.6 + sp.q[2] * 0.4
-const conceptCost = (sp: Speeds, base: number, fast: boolean) => base * sp.read + (fast ? 4.5 : 6) * easySec(sp)
+const FIRST_AVG = 7 // 실제로 푸는 평균 (틀리면 두 문제까지 더, 잘 알면 일찍 끝남)
+const conceptCost = (sp: Speeds, base: number, fast: boolean) => base * sp.read + (fast ? 5 : FIRST_AVG) * easySec(sp)
 const AVG_BASE = 175
 /** 이 시간 안에 새로 배울 수 있는 개념 수 (새 개념과 기초 반복에 쓰는 65% 안에서) */
 const capOf = (minutes: number, sp: Speeds, fast = false) => Math.floor((minutes * 60 * 0.65) / conceptCost(sp, AVG_BASE, fast))
@@ -180,9 +201,9 @@ export function mixOf(m: HistoryModel, pace: Pace): { mix: Mix; why: string | nu
     move('basic', 'review', 0.05)
     why = '밀린 복습이 많아 복습을 조금 늘렸어요. 새 진도는 그대로 나가요'
   }
-  if (k.n >= 20 && (k.guess + k.wrong) / k.n >= 0.4) {
+  if (k.n >= 20 && missOf(k) >= 0.4) {
     move('mixed', 'basic', 0.05)
-    why ??= '찍거나 틀린 답이 많아 쉬운 문제 반복을 늘렸어요'
+    why ??= '찍거나 틀리거나 못 고른 답이 많아 쉬운 문제 반복을 늘렸어요'
   } else if (k.n >= 40 && k.sure / k.n >= 0.75 && m.learnedUnits >= 12) {
     move('basic', 'mixed', 0.08)
     why ??= '확신하고 맞히는 문제가 많아 비교와 실전 문제를 늘렸어요'
@@ -338,8 +359,8 @@ export function buildPlan(x: PlanInput): PlanItem[] {
   const turn = Math.max(0, diffDays(model.today, '2026-01-01'))
   // 틀리거나 찍으면 변형 문제가 뒤에 더 붙으므로, 최근에 그런 답이 많았던 만큼 시간을 넉넉히 잡음
   const k = model.skill
-  const missRate = Math.min(0.45, k.n >= 10 ? (k.guess + k.wrong) / k.n : 0.25)
-  const again = 1 + 0.9 * Math.min(0.4, missRate / (1 - missRate))
+  const missRate = Math.min(0.45, k.n >= 10 ? missOf(k) : 0.25)
+  const again = 1 + Math.min(0.5, 1.6 * missRate) // 모른 문제마다 다시 묻기 1~2번 (묶음의 절반까지)
   const qSec = (q: KhQuestion) => (sp.q[q.level] ?? 60) * again
   const secOf = (qs: KhQuestion[]) => qs.reduce((a, q) => a + qSec(q), 0)
   const easy = easySec(sp)
@@ -348,6 +369,11 @@ export function buildPlan(x: PlanInput): PlanItem[] {
 
   const covered = new Set<string>() // 오늘 이미 넣은 개념
   const short = minutes <= 10
+  // 학습 끝에 오늘 틀리거나 찍거나 못 고른 것만 한 번 더 (없으면 저절로 건너뜀)
+  const recheckN = minutes >= 90 ? 14 : minutes >= 60 ? 10 : minutes >= 30 ? 6 : minutes >= 15 ? 4 : 2
+  const recheckSec = recheckN * (sp.q[1] * 0.35 + sp.q[2] * 0.4 + sp.q[3] * 0.25) * (missRate >= 0.15 ? 0.95 : 0.6)
+  const withRecheck = (xs: PlanItem[], close: PlanItem[] = []): PlanItem[] =>
+    xs.some((p) => p.kind === 'quiz' || p.kind === 'drill') ? [...xs, { kind: 'drill', role: 'recheck', mode: 'review', title: '오늘 헷갈린 것 다시 확인', concepts: [], n: recheckN, minutes: toMin(recheckSec), part: 'review' }, ...close] : [...xs, ...close]
 
   // ───── ① 이전 학습 복습 ─────
   const review: KhQuestion[] = []
@@ -390,11 +416,11 @@ export function buildPlan(x: PlanInput): PlanItem[] {
       if (c) cards.push(c)
     }
     for (const cm of order) {
-      if (reviewSec + easy > budget - cards.length * CARD_SEC) break
+      if (reviewSec + easy > budget - cards.length * CARD_SEC - recheckSec) break
       addReview(cm, { level: Math.min(2, cm.level) })
     }
     const items = [...(cards.length ? [cardsItem('암기카드', cards, 'review')] : []), ...(review.length ? [quiz('review', 'review', '쉬운 복습', review)] : [])]
-    if (items.length) return items
+    if (items.length) return withRecheck(items)
   }
 
   // 자주 헷갈린 둘을 나란히 비교하고 바로 구별 문제
@@ -423,7 +449,7 @@ export function buildPlan(x: PlanInput): PlanItem[] {
     for (const u of model.units)
       for (const cm of u.concepts) {
         if (!cm.attempts || cm.memorized || (cm.verified >= 2 && !cm.weak && !cm.verify) || cm.lastOn === null || model.taught.has(cm.key) || !cat.lessonsOf.get(cm.key)?.length) continue
-        const c = lessonBase(cat, cm.key) * sp.read + (AGAIN_N - 1 + 2) * easy
+        const c = lessonBase(cat, cm.key) * sp.read + (AGAIN_N + 2) * easy
         if (relearnSec + c > limit) continue
         relearn.push(cm)
         relearnSec += c
@@ -482,10 +508,16 @@ export function buildPlan(x: PlanInput): PlanItem[] {
   if (groups.length > 1 && groups.at(-1)!.length === 1 && groups.at(-2)!.length === 3) groups.at(-1)!.unshift(groups.at(-2)!.pop()!)
   let lastUnit = ''
   let ci = 0
-  const mixDrill = (cms: CM[], n: number, title: string) => {
-    if (!cms.length || n < 3) return
-    body.push({ kind: 'drill', role: 'mix', mode: 'check', title, concepts: cms.map((c) => c.key), n, minutes: toMin(n * easy), part: 'basic' })
-    basicSec += n * easy
+  /** 섞어서 다시 풀 때 한 문제에 걸리는 시간: 오늘 배운 개념은 쉬운 문제, 이미 익힌 개념은 비교 문제까지 */
+  const mixSec = (cms: CM[]) => cms.reduce((a, c) => a + (!c.attempts ? easy : c.verified >= 2 ? sp.q[3] * 0.6 + sp.q[2] * 0.4 : c.verified >= 1 ? sp.q[2] : easy), 0) / Math.max(1, cms.length)
+  /** 섞어서 다시 (sec 안에 들어가는 만큼). 쓴 시간을 돌려줌 */
+  const mixDrill = (cms: CM[], max: number, title: string, sec = Infinity) => {
+    const per = mixSec(cms)
+    const n = Math.min(max, cms.length * 4, Math.floor(sec / per)) // 한 개념만 몰아서 묻지 않게
+    if (!cms.length || n < 3) return 0
+    body.push({ kind: 'drill', role: 'mix', mode: 'check', title, concepts: cms.map((c) => c.key), n, minutes: toMin(n * per), part: 'basic' })
+    basicSec += n * per
+    return n * per
   }
   const teach = (cm: CM, o: { again?: boolean }) => {
     const base = lessonBase(cat, cm.key)
@@ -493,7 +525,7 @@ export function buildPlan(x: PlanInput): PlanItem[] {
     learnSec += base * sp.read
     lastUnit = cm.c.unit_key
     const n = o.again ? AGAIN_N : pace.behind ? FIRST_N_FAST : FIRST_N
-    const avg = o.again ? AGAIN_N - 1 : pace.behind ? 4.5 : 6
+    const avg = o.again || pace.behind ? 5 : FIRST_AVG
     body.push({ kind: 'drill', role: 'first', mode: 'check', title: cm.c.title, concepts: [cm.key], n, minutes: toMin(avg * easy), unit_key: cm.c.unit_key, part: 'basic' })
     basicSec += avg * easy
     todays.push(cm.key)
@@ -512,20 +544,17 @@ export function buildPlan(x: PlanInput): PlanItem[] {
     const old = climb.slice(ci, ci + Math.max(2, Math.min(5, Math.floor(n / 3))))
     ci += old.length
     old.forEach((c) => covered.add(c.key))
-    if (n >= 3) {
-      mixDrill([...g, ...old], n, g.length > 1 ? `방금 배운 ${g.length}개 섞어서 다시` : '방금 배운 개념 다시')
-      extra -= n * easy
-    }
+    if (n >= 3) extra -= mixDrill([...g, ...old], n, g.length > 1 ? `방금 배운 ${g.length}개 섞어서 다시` : '방금 배운 개념 다시', share)
   })
   if (!groups.length && extra >= easy * 3) {
     // 새 개념이 없는 날: 기초 단계인 개념 → 약한 개념 → 덜 익은 개념
     const pool = [...climb, ...model.weak.filter((m) => !covered.has(m.key)), ...model.list.filter((m) => m.attempts > 0 && !covered.has(m.key) && m.status !== 'mastered').sort((a, b) => a.mastery - b.mastery)].filter((m, i, xs) => xs.findIndex((z) => z.key === m.key) === i)
     for (let i = 0; i < pool.length && extra >= easy * 4; i += 6) {
       const g = pool.slice(i, i + 6)
-      const n = Math.min(12, g.length * 2, Math.floor(extra / easy))
-      mixDrill(g, n, '기초 반복')
+      const spent = mixDrill(g, Math.min(12, g.length * 2), '기초 반복', extra)
+      if (!spent) break
       g.forEach((c) => covered.add(c.key))
-      extra -= n * easy
+      extra -= spent
     }
   }
 
@@ -548,7 +577,7 @@ export function buildPlan(x: PlanInput): PlanItem[] {
   const dueKeys = new Set(model.due.map((m) => m.key))
   const focus = pace.phase === 'drill' || pace.phase === 'final' ? new Set(focusSteps(model, pace.daysLeft ?? 0)) : null
   const recallCards = todays.length ? todays.slice(0, 14).map((k) => cardFor(cat, k, 0)).filter((c): c is CardRef => !!c) : []
-  const used = () => reviewSec + learnSec + basicSec + mixedSec + tailSec + recallCards.length * CARD_SEC
+  const used = () => reviewSec + learnSec + basicSec + mixedSec + tailSec + recheckSec + recallCards.length * CARD_SEC
   const left = () => budget - used()
   const rank = (m: CM) => (focus?.has(m.c.step) ? 4 : 0) + (covered.has(m.key) ? 0 : dueKeys.has(m.key) ? 3 : m.weak ? 2 : 1)
   const olds = (ready: (m: CM) => boolean) => model.list.filter((m) => m.attempts > 0 && !todays.includes(m.key) && ready(m)).sort((a, b) => rank(b) - rank(a) || a.mastery - b.mastery || hash(`${turn}${a.key}`) - hash(`${turn}${b.key}`))
@@ -590,13 +619,9 @@ export function buildPlan(x: PlanInput): PlanItem[] {
   if (left() > 30) addDue(reviewSec + left(), 0)
   if (left() > easy * 4) {
     const rest = climb.filter((c) => !covered.has(c.key)).slice(0, 6)
-    const n = Math.min(12, rest.length * 2, Math.floor(left() / easy))
-    if (rest.length) {
-      mixDrill(rest, n, '최근에 배운 개념 다시')
-      rest.forEach((c) => covered.add(c.key))
-    }
+    if (rest.length && mixDrill(rest, Math.min(12, rest.length * 2), '최근에 배운 개념 다시', left())) rest.forEach((c) => covered.add(c.key))
   }
-  if (left() > easy * 6 && todays.length >= 3) mixDrill(todays.map((k) => model.byKey.get(k)!), Math.min(24, Math.floor(left() / easy)), '오늘 배운 개념 모두 섞어서')
+  if (left() > easy * 6 && todays.length >= 3) mixDrill(todays.map((k) => model.byKey.get(k)!), 24, '오늘 배운 개념 모두 섞어서', left())
   if (minutes >= 30 && left() > 70) addReal(left() * 0.5)
   if (left() > 50) addMixed(left())
 
@@ -607,9 +632,8 @@ export function buildPlan(x: PlanInput): PlanItem[] {
     ...(mixed.length ? [quiz('mixed', 'mixed', '지난 시대와 섞어 풀기', spread(mixed))] : []),
     ...(real.length ? [quiz('real', 'mixed', '실전 수준 문제', pace.phase === 'learn' || pace.phase === 'free' ? spread(real) : [...real].sort((a, b) => a.step - b.step))] : []),
     ...tail,
-    ...(recallCards.length ? [cardsItem('오늘 배운 것 떠올리기', recallCards, 'review')] : []),
   ]
-  if (items.length) return items
+  if (items.length) return withRecheck(items, recallCards.length ? [cardsItem('오늘 배운 것 떠올리기', recallCards, 'review')] : [])
 
   // 아무것도 없으면: 가장 약한 개념을 다시, 그것도 없으면 다음 개념 배우기
   const qs: KhQuestion[] = []
@@ -699,6 +723,7 @@ export function planRows(plan: PlanItem[], title: (unitKey: string) => string, c
       case 'drill':
         if (p.role === 'first' && (last?.key === `u:${p.unit_key}` || last?.key === 'again')) join()
         else if (p.role === 'first') push(`d:${i}`, '기초 문제', p.title)
+        else if (p.role === 'recheck') push(`r:${i}`, p.title, '틀리거나 찍거나 못 고른 것만')
         else push(`d:${i}`, '기초 반복', `${p.title}, ${p.n}문제`)
         break
       case 'cards':

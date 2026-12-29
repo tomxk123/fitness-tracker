@@ -1,5 +1,5 @@
 // 공부 화면 공통 부품 (색·모양은 study.css)
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, NavLink } from 'react-router-dom'
 import { Check, CircleDashed, CloudOff, Loader2, RotateCw, Star, X } from 'lucide-react'
 import { cx } from '../components/ui'
@@ -102,15 +102,16 @@ export function Meter({ parts, label, className }: { parts: { value: number; col
 }
 
 // ───────── 정답률과 실제 실력의 차이 ─────────
-/** 푼 문제를 넷으로: 확신 정답 · 헷갈린 정답 · 찍은 정답 · 오답 (무늬와 숫자로도 구별). big = 확신·찍음을 크게 */
+/** 푼 문제를 나눔: 확신 정답 · 헷갈린 정답 · 찍은 정답 · 오답 · 못 고름(있을 때만). 무늬와 숫자로도 구별. big = 확신·찍음을 크게 */
 export function SkillBar({ skill: k, big }: { skill: Skill; big?: boolean }) {
   const all = {
     sure: { label: '확신 정답', n: k.sure, bg: 'var(--st-green)' },
     unsure: { label: '헷갈린 정답', n: k.unsure, bg: 'var(--st-learned2)' },
     guess: { label: '찍은 정답', n: k.guess, bg: 'repeating-linear-gradient(135deg, var(--st-ambermark) 0 4px, var(--st-amberbg) 4px 7px)' },
     wrong: { label: '오답', n: k.wrong, bg: 'var(--st-red)' },
+    blank: { label: '못 고름', n: k.blank, bg: 'var(--st-blank)' }, // 시간이 다 됨 · ‘모르겠어요’
   }
-  const bar = [all.sure, all.unsure, all.guess, all.wrong]
+  const bar = [all.sure, all.unsure, all.guess, all.wrong, all.blank]
   const pct = (n: number) => Math.round((n / Math.max(1, k.n)) * 100)
   return (
     <div>
@@ -118,7 +119,7 @@ export function SkillBar({ skill: k, big }: { skill: Skill; big?: boolean }) {
         {bar.map((r) => (r.n > 0 ? <span key={r.label} className="h-full" style={{ flex: r.n, background: r.bg }} /> : null))}
       </div>
       <dl className="mt-2 grid grid-cols-2 gap-x-6 gap-y-0.5">
-        {[all.sure, all.guess, all.unsure, all.wrong].map((r, i) => (
+        {[all.sure, all.guess, all.unsure, all.wrong, ...(k.blank ? [all.blank] : [])].map((r, i) => (
           <div key={r.label} className="flex items-center gap-2 text-[15px]">
             <span className="h-3 w-3 shrink-0 rounded-[4px]" style={{ background: r.bg }} aria-hidden />
             <dt className={cx('min-w-0 flex-1 whitespace-nowrap', !(big && i < 2) && 'st-sub')}>{r.label}</dt>
@@ -229,6 +230,60 @@ export function EraRuler({ units, currentKey }: { units: UnitView[]; currentKey:
         })}
       </div>
     </div>
+  )
+}
+
+/** 아래에서 올라오는 창 (넓은 화면에서는 가운데) */
+export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null)
+  const close = useRef(onClose)
+  close.current = onClose
+  useEffect(() => {
+    const before = document.activeElement as HTMLElement | null
+    box.current?.focus()
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') close.current()
+      if (e.key !== 'Tab' || !box.current) return
+      // 창 안에서만 옮겨 다님
+      const xs = [...box.current.querySelectorAll<HTMLElement>('button:not(:disabled), a[href], input, summary')]
+      if (!xs.length) return
+      const edge = e.shiftKey ? xs[0] : xs[xs.length - 1]
+      if (document.activeElement === edge || document.activeElement === box.current) {
+        e.preventDefault()
+        ;(e.shiftKey ? xs[xs.length - 1] : xs[0]).focus()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    const scroll = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      document.body.style.overflow = scroll
+      before?.focus?.()
+    }
+  }, [])
+  return (
+    <div className="st-area fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4" style={{ background: 'rgba(10,20,40,.45)' }} onClick={onClose}>
+      <div ref={box} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} className="pb-safe max-h-[90dvh] w-full overflow-y-auto rounded-t-2xl outline-none sm:max-w-md sm:rounded-2xl" style={{ background: 'var(--st-card)', color: 'var(--st-ink)' }} onClick={(e) => e.stopPropagation()}>
+        <div className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b py-1.5 pl-5 pr-2" style={{ background: 'var(--st-card)', borderColor: 'var(--st-line)' }}>
+          <h2 className="text-[18px] font-bold">{title}</h2>
+          <button className="min-h-[44px] rounded-xl px-3 text-[16px] font-bold" style={{ color: 'var(--st-green)' }} onClick={onClose}>
+            완료
+          </button>
+        </div>
+        <div className="px-5 pb-5 pt-1">{children}</div>
+      </div>
+    </div>
+  )
+}
+/** 켜고 끄기 */
+export function Switch({ on, onChange, label }: { on: boolean; onChange: (v: boolean) => void; label: string }) {
+  return (
+    <button role="switch" aria-checked={on} aria-label={label} onClick={() => onChange(!on)} className="grid h-11 w-14 shrink-0 place-items-center">
+      <span className="flex h-[30px] w-[50px] items-center rounded-full p-[3px] transition-colors" style={{ background: on ? 'var(--st-green)' : 'var(--st-off)' }}>
+        <span className="h-6 w-6 rounded-full transition-transform" style={{ background: '#fff', transform: on ? 'translateX(20px)' : 'none' }} />
+      </span>
+    </button>
   )
 }
 

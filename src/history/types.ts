@@ -97,10 +97,12 @@ export interface KhQuestion {
   // 사이트가 만든 문제에만 있는 값 (DB에는 저장하지 않음)
   form?: string // 묻는 방식 (ox · pick · who · blank …)
   fam?: string // 묻는 사실 — 같은 사실을 다른 방식으로 묻는 문제끼리 같음
+  root?: string // O·X의 맞는 문장과 틀린 문장까지 한 사실로 묶은 값
   subject?: string // 정답이 가리키는 대상
   owners?: (string | null)[] // 선택지마다 누구(무엇)의 내용인지
   recall?: string // 선택지를 보기 전에 떠올릴 것
   body?: string // O·X 문제의 문장
+  two?: [string, string] // 공통점을 묻는 두 대상
 }
 export interface KhProgress {
   concept_key: string
@@ -162,7 +164,7 @@ export type PlanPart = 'review' | 'learn' | 'basic' | 'mixed'
 export type CardRef = [concept_key: string, kind: 'must' | 'term', id: string]
 export type PlanItem =
   | { kind: 'learn'; concept_key: string; unit_key: string; minutes: number; base?: number; part?: PlanPart; open?: boolean; again?: boolean } // 개념 하나를 이야기로 (open: 단원의 첫 개념이라 단원 흐름을 먼저 보여 줌 / again: 이미 풀어 봤지만 확실하지 않아 설명부터 다시)
-  | { kind: 'drill'; role: 'first' | 'mix'; mode: KhMode; title: string; concepts: string[]; n: number; minutes: number; unit_key?: string; part?: PlanPart } // 답을 보며 다음 문제를 고르는 기초 문제
+  | { kind: 'drill'; role: 'first' | 'mix' | 'recheck'; mode: KhMode; title: string; concepts: string[]; n: number; minutes: number; unit_key?: string; part?: PlanPart } // 답을 보며 다음 문제를 고르는 기초 문제 (recheck: 학습 끝에 오늘 헷갈린 것만 다시 확인)
   | { kind: 'cards'; title: string; cards: CardRef[]; minutes: number; part?: PlanPart }
   | { kind: 'compare'; a: string; b: string; fa?: string | null; fb?: string | null; concept_key: string; minutes: number; base?: number; part?: PlanPart } // 헷갈린 둘을 나란히 비교
   | { kind: 'past'; title: string; minutes: number; part?: PlanPart } // 공식 기출 시험지 한 회
@@ -174,14 +176,26 @@ export type PlanItem =
   | { kind: 'preview'; unit_key: string; minutes: number; base?: number; cards: string[]; recall?: [unit_key: string, term: string][] }
   | { kind: 'concepts'; unit_key: string; concept_keys: string[]; minutes: number; base?: number }
 
+/** 답을 고르지 않고 정답을 본 까닭: 시간이 다 됨 · ‘모르겠어요’를 누름 */
+export type OutKind = 'time' | 'unknown'
 export interface QResult {
   correct: boolean
   hint: boolean
-  chosen: string
+  chosen: string | null // null = 답을 고르지 않고 정답을 봄
+  out?: OutKind
   confidence?: 'sure' | 'unsure' | 'guess' | null
   cause?: KhAttempt['error_cause']
   first?: boolean // 처음 보는 문제였는지
   id?: string // 풀이 기록(kh_attempts) id — 원인을 나중에 고칠 때
+}
+/** 자동 암기 모드 설정. 기기에 적어 두고, 학습 기록(kh_sessions.state)에도 함께 남겨 다른 기기에서 이어 씀 */
+export interface AutoCfg {
+  on: boolean
+  sec: { 1: number; 2: number; 3: number } // 단계별 생각할 시간(초)
+  ok: number // 확신하고 맞힌 뒤 넘어가기까지(초)
+  miss: number // 틀리거나 찍거나 헷갈린 뒤 넘어가기까지(초, 최소)
+  fit: boolean // 긴 문제와 긴 설명은 읽을 시간만큼 더
+  at: string // 마지막으로 바꾼 때 (기기마다 다르면 새것이 이김)
 }
 export interface SessionState {
   idx: number // 진행 중인 계획 항목
@@ -191,6 +205,7 @@ export interface SessionState {
   order?: Record<number, string[]> // 보완 문제를 끼워 넣은 실제 출제 순서 (없으면 questions + extra)
   sec?: Record<number, number> // 항목별 실제 걸린 시간(초) — 다음 계획의 예상 시간 보정용, 화면에는 표시하지 않음
   cards?: Record<string, boolean> // 암기카드 `${개념}|${종류}|${번호}` 또는 옛 예습 카드 `${단원}|${용어}` → 떠올렸는지 (스스로 매긴 결과라 숙달 판정에는 넣지 않음)
+  auto?: AutoCfg
 }
 export interface KhSession {
   id: string

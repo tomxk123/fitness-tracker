@@ -9,12 +9,20 @@ import type { Lesson, LessonSubject } from './content/lessons'
 import { STEP_MAP, UNIT_DEFS, UNIT_DEF_MAP } from './curriculum'
 import type { KhConcept, KhQType, KhQuestion, KhUnit } from './types'
 
-export type GenForm = 'ox' | 'pick' | 'who' | 'term' | 'desc' | 'blank' | 'first' | 'not' | 'pair' | 'order' | 'clue' | 'two' | 'between' | 'bogi'
+export type GenForm = 'ox' | 'pick' | 'who' | 'term' | 'desc' | 'blank' | 'first' | 'not' | 'pair' | 'order' | 'clue' | 'two' | 'between' | 'bogi' | 'both'
+/** 묻는 방향: 대상 → 사실 · 사실 → 대상 · 여럿을 엮기 · 시간 순서. 다시 물을 때는 다른 방향으로 */
+export type Way = 'to' | 'from' | 'link' | 'time'
+const WAY: Record<GenForm, Way> = { ox: 'to', pick: 'to', desc: 'to', clue: 'to', two: 'to', who: 'from', term: 'from', blank: 'from', not: 'link', pair: 'link', bogi: 'link', both: 'link', first: 'time', order: 'time', between: 'time' }
+export const wayOf = (form: string | undefined): Way | null => WAY[form as GenForm] ?? null
+/** 같은 사실을 묻는 문제끼리 같은 값 */
+export const rootOf = (q: Pick<KhQuestion, 'root' | 'fam' | 'question_key'>): string => q.root ?? q.fam ?? q.question_key
 
 /** 개념별 목표 문제 수 (난이도 1~4) — 등록된 문제 + 사이트가 만드는 문제 */
 export const TARGET: Record<number, number> = { 1: 8, 2: 8, 3: 5, 4: 4 }
 /** 취약한 개념에 더 쓸 수 있도록 목표보다 조금 넉넉하게 만들어 둠 */
 const CAP: Record<number, number> = { 1: 12, 2: 12, 3: 8, 4: 7 }
+/** 자동 암기 모드에서는 하루에 푸는 문제가 많아지므로, 같은 사실을 다르게 묻는 문제를 여기까지 더 만듦 */
+const CAP_MORE: Record<number, number> = { 1: 20, 2: 18, 3: 13, 4: 11 }
 const N_CHOICES: Record<number, number> = { 1: 2, 2: 3, 3: 5, 4: 5 }
 
 // ───────── 말 다듬기 ─────────
@@ -118,18 +126,31 @@ const RELATED: string[][] = [
   ['제1차 갑오개혁', '제2차 갑오개혁'],
   ['발췌 개헌', '사사오입 개헌', '6·25 전쟁'],
   ['김춘추', '태종 무열왕'],
+  // 한쪽이 다른 쪽의 일부 (정부와 그 시기, 큰 사건과 그 안의 싸움)
+  ['이승만 정부', '1950년대'],
+  ['박정희 정부', '1960년대'],
+  ['박정희 정부', '1970년대'],
+  ['전두환 정부', '1980년대'],
+  ['노태우 정부', '1980년대'],
+  ['노태우 정부', '1990년대'],
+  ['김영삼 정부', '1990년대'],
+  ['김대중 정부', '1990년대'],
+  ['동학 농민 운동', '황토현 전투'],
+  ['동학 농민 운동', '황룡촌 전투'],
+  ['동학 농민 운동', '우금치 전투'],
 ]
 const relatedTo = new Map<string, Set<string>>()
 for (const g of RELATED) for (const a of g) relatedTo.set(a, new Set([...(relatedTo.get(a) ?? []), ...g]))
 
 // ───────── 사실 색인 ─────────
-interface Fact {
+export interface Fact {
   id: string
   text: string
   tags: string[]
   lesson: string
+  key: string // 외우기 쉽게 줄인 말 ('12월 → 영고')
 }
-interface Subject {
+export interface Subject {
   name: string
   kind: string
   facts: Fact[]
@@ -148,6 +169,7 @@ export interface LessonIndex {
   subjects: Map<string, Subject> // `${종류}|${이름}`
   byKind: Map<string, Subject[]>
   byName: Map<string, Subject[]>
+  factById: Map<string, { s: Subject; f: Fact }>
 }
 export function indexLessons(lessons: Lesson[]): LessonIndex {
   const subjects = new Map<string, Subject>()
@@ -157,10 +179,10 @@ export function indexLessons(lessons: Lesson[]): LessonIndex {
     for (const w of l.who) {
       const id = `${w.k}|${w.n}`
       const s = subjects.get(id) ?? { name: w.n, kind: w.k, facts: [], clues: [], tags: new Set<string>(), units: new Set<string>(), order: UNIT_ORDER.get(l.unit) ?? 999 }
-      for (const [text, ...tags] of w.s) {
-        if (!s.facts.some((f) => f.text === text)) s.facts.push({ id: hash(`${id}|${text}`).toString(36), text, tags, lesson: l.key })
+      w.s.forEach(([text, ...tags], i) => {
+        if (!s.facts.some((f) => f.text === text)) s.facts.push({ id: hash(`${id}|${text}`).toString(36), text, tags, lesson: l.key, key: w.h?.[i] ?? text })
         for (const t of tags) s.tags.add(t)
-      }
+      })
       for (const t of w.x ?? []) s.tags.add(t)
       for (const c of w.c) s.clues.push({ text: c, lesson: l.key })
       s.units.add(l.unit)
@@ -169,11 +191,13 @@ export function indexLessons(lessons: Lesson[]): LessonIndex {
   }
   const byKind = new Map<string, Subject[]>()
   const byName = new Map<string, Subject[]>()
+  const factById = new Map<string, { s: Subject; f: Fact }>()
   for (const s of subjects.values()) {
+    for (const f of s.facts) factById.set(f.id, { s, f })
     byKind.set(s.kind, [...(byKind.get(s.kind) ?? []), s])
     byName.set(s.name, [...(byName.get(s.name) ?? []), s])
   }
-  return { lessons, byKey: new Map(lessons.map((l) => [l.key, l])), byUnit, subjects, byKind, byName }
+  return { lessons, byKey: new Map(lessons.map((l) => [l.key, l])), byUnit, subjects, byKind, byName, factById }
 }
 
 const inMix = (l: Lesson, a: string, b: string) => l.mix.some((m) => m.of.some((x) => x === a || a.includes(x) || x.includes(a)) && m.of.some((x) => x === b || b.includes(x) || x.includes(b)))
@@ -230,6 +254,7 @@ interface Draft {
   form: GenForm
   level: 1 | 2 | 3 | 4
   fam: string // 묻는 사실
+  root?: string // O·X처럼 같은 사실의 맞는 문장·틀린 문장을 한 사실로 묶는 값 (없으면 fam)
   stem: string
   source?: string
   answer: string
@@ -240,6 +265,7 @@ interface Draft {
   qtype: KhQType
   recall?: string // 선택지를 보기 전에 떠올릴 것
   body?: string // O·X 문제의 문장
+  two?: [string, string] // 공통점을 묻는 두 대상
 }
 
 /** 가장 헷갈리는 셋을 번갈아 앞에 세움 (선택지가 적을 때 늘 같은 오답이 나오지 않게) */
@@ -316,7 +342,7 @@ function draftsOf(ix: LessonIndex, l: Lesson): Draft[] {
       // Level 1 — O·X와 두 개 중 고르기
       add({ form: 'ox', level: 1, fam: f.id, stem: `${s.name}: ${cap1(f.text)}`, body: f.text, answer: 'O', wrong: [{ text: 'X', note: `맞는 설명이에요. ${why}` }], why, hint: tipHint, subject: s.name, qtype: 'concept' })
       const bad = wrongFacts(turn(rs, i + 1), s, 1, `${seed}|ox`, false)[0]
-      if (bad) add({ form: 'ox', level: 1, fam: `${f.id}x`, stem: `${s.name}: ${cap1(bad.text)}`, body: bad.text, answer: 'X', wrong: [{ text: 'O', note: `이 설명은 ${bad.owner}의 내용이에요.`, owner: bad.owner }], why: `이 설명은 ${bad.owner}의 내용이에요. ${s.name}: ${cap1(f.text)}`, hint: tipHint, subject: s.name, qtype: 'concept' })
+      if (bad) add({ form: 'ox', level: 1, fam: `${f.id}x`, root: f.id, stem: `${s.name}: ${cap1(bad.text)}`, body: bad.text, answer: 'X', wrong: [{ text: 'O', note: `이 설명은 ${bad.owner}의 내용이에요.`, owner: bad.owner }], why: `이 설명은 ${bad.owner}의 내용이에요. ${s.name}: ${cap1(f.text)}`, hint: tipHint, subject: s.name, qtype: 'concept' })
       add({ form: 'pick', level: 1, fam: f.id, stem: about[i % about.length], answer: f.text, wrong: wrongFacts(turn(rs, i), s, 1, `${seed}|p1`, false), why, hint: tipHint, subject: s.name, qtype: 'concept' })
       add({ form: 'who', level: 1, fam: f.id, stem: `“${f.text}”\n이 설명에 알맞은 ${josa(label, '은/는')}?`, answer: s.name, wrong: wrongNames(turn(rs, i + 1), f, 1), why, hint: whoHint, subject: s.name, qtype: 'concept' })
       // Level 2 — 세 개 중 고르기
@@ -373,7 +399,7 @@ function draftsOf(ix: LessonIndex, l: Lesson): Draft[] {
         for (const w of wrongFacts(rivals(ix, s, l), s, 3, `${seed}${s.name}`, false)) {
           if (bad.length >= 2) break
           if (bad.some((b) => b.s === s && good.length > 1 && new Set(own.map((x) => x.s)).size > 1) || bad.some((b) => b.f.text === w.text) || good.some((g) => g.f.text === w.text)) continue
-          bad.push({ s, f: { id: w.text, text: w.text, tags: [], lesson: '' }, o: w.owner })
+          bad.push({ s, f: { id: w.text, text: w.text, tags: [], lesson: '', key: w.text }, o: w.owner })
         }
       }
       if (bad.length < 2) continue
@@ -383,6 +409,29 @@ function draftsOf(ix: LessonIndex, l: Lesson): Draft[] {
       const wrongLines = lines.map((x, i) => (x.ok ? '' : `${MARK[i]}은 ${x.o}의 내용이에요.`)).filter(Boolean).join(' ')
       add({ form: 'bogi', level: 4, fam: hash(`${l.key}|bogi|${own[n].f.id}`).toString(36), stem: '<보기>에서 옳은 것만을 있는 대로 고른 것은?', source: lines.map((x, i) => `${MARK[i]}. ${x.s.name}: ${cap1(x.f.text)}`).join('\n'), answer: ans, wrong: pickBy(combos, 4, seed, (x) => x).map((c) => ({ text: c, note: wrongLines })), why: `${ans}이 맞아요. ${wrongLines}`, hint: tipHint, qtype: 'mixed', recall: '맞는 보기의 기호' })
     }
+  }
+
+  // 둘의 공통점: 한쪽에만 맞는 사실들 사이에서 둘 다에 맞는 것 고르기
+  for (const b of l.both ?? []) {
+    const [A, B] = b.of.map((n) => ix.byName.get(n)?.[0])
+    if (!A || !B) continue
+    const seed = `${l.key}|${A.name}|${B.name}`
+    const only = (s: Subject, o: Subject) => pickBy(s.facts.filter((f) => falseFor(o, f) && similar(f.text, b.t) < 0.45), 3, seed, (f) => f.id).map((f) => ({ text: f.text, note: `${s.name}에만 맞는 말이에요.`, owner: s.name }))
+    const xa = only(A, B)
+    const xb = only(B, A)
+    // 둘 다에 맞지 않는 다른 대상의 사실 (사실이 하나뿐인 대상끼리 비교할 때 모자란 보기를 채움)
+    const rest: Draft['wrong'] = []
+    for (const o of rivals(ix, B, l)) {
+      if (rest.length >= 4) break
+      if (o.name === A.name || relatedTo.get(A.name)?.has(o.name)) continue
+      const f = o.facts.find((x) => falseFor(A, x) && falseFor(B, x) && similar(x.text, b.t) < 0.45)
+      if (f) rest.push({ text: f.text, note: `${o.name}에 대한 설명이에요.`, owner: o.name })
+    }
+    const wrong = [xa[0], xb[0], xa[1], xb[1], ...rest].filter((x) => !!x)
+    const names = /[과와] /.test(`${A.name}${B.name}`) ? `${A.name}, ${B.name}` : `${josa(A.name, '과/와')} ${B.name}`
+    const base = { form: 'both' as const, fam: hash(`both|${A.name}|${B.name}|${b.t}`).toString(36), stem: `${names}의 공통점으로 옳은 것은?`, answer: b.t, why: `둘의 공통점: ${cap1(b.t)}`, hint: `${A.name}에도, ${B.name}에도 맞는 말이어야 해요.`, subject: B.name, qtype: 'compare' as const, recall: '둘에 모두 맞는 것', two: [A.name, B.name] as [string, string] }
+    add({ ...base, level: 2, wrong })
+    add({ ...base, level: 3, stem: `다음 가운데 ${names}에 모두 맞는 것은?`, wrong })
   }
 
   // 핵심 용어 카드
@@ -406,8 +455,8 @@ function draftsOf(ix: LessonIndex, l: Lesson): Draft[] {
     const why = `${c[0]}: ${cap1(c[1])}`
     const h = `첫소리 힌트: ${initials(c[0])}`
     add({ form: 'term', level: 1, fam, stem: `“${c[1]}”\n이 설명에 알맞은 말은?`, answer: c[0], wrong: names, why, hint: h, subject: c[0], qtype: 'keyword' })
-    add({ form: 'ox', level: 1, fam: `${fam}o`, stem: `${c[0]}: ${cap1(c[1])}`, body: c[1], answer: 'O', wrong: [{ text: 'X', note: `맞는 설명이에요. ${why}` }], why, hint: tipHint, subject: c[0], qtype: 'keyword' })
-    if (descs[0]) add({ form: 'ox', level: 1, fam: `${fam}x`, stem: `${c[0]}: ${cap1(descs[0].text)}`, body: descs[0].text, answer: 'X', wrong: [{ text: 'O', note: `이 설명은 ${descs[0].owner}의 내용이에요.`, owner: descs[0].owner }], why: `이 설명은 ${descs[0].owner}의 내용이에요. ${why}`, hint: tipHint, subject: c[0], qtype: 'keyword' })
+    add({ form: 'ox', level: 1, fam: `${fam}o`, root: fam, stem: `${c[0]}: ${cap1(c[1])}`, body: c[1], answer: 'O', wrong: [{ text: 'X', note: `맞는 설명이에요. ${why}` }], why, hint: tipHint, subject: c[0], qtype: 'keyword' })
+    if (descs[0]) add({ form: 'ox', level: 1, fam: `${fam}x`, root: fam, stem: `${c[0]}: ${cap1(descs[0].text)}`, body: descs[0].text, answer: 'X', wrong: [{ text: 'O', note: `이 설명은 ${descs[0].owner}의 내용이에요.`, owner: descs[0].owner }], why: `이 설명은 ${descs[0].owner}의 내용이에요. ${why}`, hint: tipHint, subject: c[0], qtype: 'keyword' })
     add({ form: 'term', level: 2, fam, stem: `“${c[1]}”\n알맞은 말을 고르세요.`, answer: c[0], wrong: names.slice(1), why, hint: h, subject: c[0], qtype: 'keyword', recall: '알맞은 말' })
     add({ form: 'desc', level: 2, fam, stem: `${c[0]}에 대한 설명으로 알맞은 것은?`, answer: c[1], wrong: descs, why, hint: tipHint, subject: c[0], qtype: 'keyword', recall: `${c[0]}의 뜻` })
     if (c[2] >= 3) add({ form: 'term', level: 3, fam, stem: `“${c[1]}”\n다음 중 이 설명에 해당하는 것은?`, answer: c[0], wrong: names, why, hint: h, subject: c[0], qtype: 'keyword', recall: '알맞은 말' })
@@ -507,35 +556,41 @@ function cardsOfType(ix: LessonIndex, type: string): { card: Card; unit: string 
   return m.get(type) ?? []
 }
 
-/** 난이도별로 사실과 묻는 방식이 고르게 섞이도록 고름 (O·X는 절반까지) */
-function choose(ds: Draft[], level: number): Draft[] {
-  const xs = ds.filter((d) => d.level === level)
+/** 난이도별로 사실과 묻는 방식이 고르게 섞이도록 고름 (O·X는 절반까지). [먼저 만든 만큼, 더 만든 변형] */
+function choose(ds: Draft[], level: number): [Draft[], Draft[]] {
   const famN = new Map<string, number>()
   const formN = new Map<string, number>()
   const out: Draft[] = []
-  const left = [...xs]
-  const famKey = (d: Draft) => d.fam.replace(/[ox]$/, '')
-  while (left.length && out.length < CAP[level]) {
-    let best = -1
-    let bestScore = Infinity
-    left.forEach((d, i) => {
-      const f = famN.get(famKey(d)) ?? 0
-      const g = formN.get(d.form) ?? 0
-      if (d.form === 'ox' && g >= CAP[1] / 2) return
-      if (f >= (level === 1 ? 3 : 2)) return
-      const score = f * 10 + g * 3 + (hash(`${d.fam}${d.form}${level}`) % 100) / 100
-      if (score < bestScore) {
-        bestScore = score
-        best = i
-      }
-    })
-    if (best < 0) break
-    const [d] = left.splice(best, 1)
-    out.push(d)
-    famN.set(famKey(d), (famN.get(famKey(d)) ?? 0) + 1)
-    formN.set(d.form, (formN.get(d.form) ?? 0) + 1)
+  const left = ds.filter((d) => d.level === level && d.form !== 'both')
+  const famKey = (d: Draft) => d.fam.replace(/[ox]$/, '') // (예전에 만든 문제 구성이 바뀌지 않게 그대로 둠)
+  const fill = (cap: number, maxOx: number, maxFam: number) => {
+    while (left.length && out.length < cap) {
+      let best = -1
+      let bestScore = Infinity
+      left.forEach((d, i) => {
+        const f = famN.get(famKey(d)) ?? 0
+        const g = formN.get(d.form) ?? 0
+        if (d.form === 'ox' && g >= maxOx) return
+        if (f >= maxFam) return
+        const score = f * 10 + g * 3 + (hash(`${d.fam}${d.form}${level}`) % 100) / 100
+        if (score < bestScore) {
+          bestScore = score
+          best = i
+        }
+      })
+      if (best < 0) break
+      const [d] = left.splice(best, 1)
+      out.push(d)
+      famN.set(famKey(d), (famN.get(famKey(d)) ?? 0) + 1)
+      formN.set(d.form, (formN.get(d.form) ?? 0) + 1)
+    }
   }
-  return out
+  fill(CAP[level], CAP[1] / 2, level === 1 ? 3 : 2)
+  // 공통점 문제와 더 만든 변형은 위에서 고른 것에 더해서 (먼저 만들어 둔 문제의 구성이 바뀌지 않게)
+  const n = out.length
+  const both = ds.filter((d) => d.level === level && d.form === 'both').slice(0, 2)
+  fill(CAP_MORE[level] - both.length, CAP_MORE[1] / 2, level === 1 ? 4 : 3)
+  return [out.slice(0, n), [...both, ...out.slice(n)]]
 }
 
 export const GEN_SOURCE = '사이트가 검수한 사실 자료로 만든 문제'
@@ -572,10 +627,12 @@ function toQuestion(d: Draft, l: Lesson, c: Pick<KhConcept, 'concept_key' | 'uni
     active: true,
     form: d.form,
     fam: d.fam,
+    root: d.root ?? d.fam,
     subject: d.subject,
     owners: order.map((x) => x.owner ?? null),
     recall: d.recall,
     body: d.body,
+    two: d.two,
   }
 }
 
@@ -584,7 +641,7 @@ function toQuestion(d: Draft, l: Lesson, c: Pick<KhConcept, 'concept_key' | 'uni
 function fromKeywords(c: KhConcept, u: KhUnit | null): KhQuestion[] {
   const all = (u?.keywords ?? []).filter((k) => k.term && k.desc && !k.desc.includes(k.term))
   const mine = all.filter((k) => k.concept_key === c.concept_key)
-  const l: Lesson = { key: c.concept_key.slice(0, 50), unit: c.unit_key, title: c.title, category: c.category, importance: c.importance, story: [], words: [], must: [], tip: c.summary, cards: [], years: [], who: [], mix: [] }
+  const l: Lesson = { key: c.concept_key.slice(0, 50), unit: c.unit_key, title: c.title, category: c.category, importance: c.importance, story: [], words: [], must: [], tip: c.summary, cards: [], years: [], who: [], mix: [], both: [] }
   const out: Draft[] = []
   for (const k of mine) {
     const others = pickBy(all.filter((x) => x.term !== k.term), 5, `${c.concept_key}|${k.term}`, (x) => x.term)
@@ -594,7 +651,7 @@ function fromKeywords(c: KhConcept, u: KhUnit | null): KhQuestion[] {
     const base = { fam, why: `${k.term}: ${cap1(k.desc)}`, subject: k.term, qtype: 'keyword' as const }
     const h = `첫소리 힌트: ${initials(k.term)}`
     if (names.length >= 1) out.push({ ...base, form: 'term', level: 1, stem: `“${k.desc}”\n이것은 무엇일까요?`, answer: k.term, wrong: names.slice(0, 1), hint: h })
-    out.push({ ...base, form: 'ox', level: 1, fam: `${fam}o`, stem: `${k.term}: ${cap1(k.desc)}`, body: k.desc, answer: 'O', wrong: [{ text: 'X', note: '맞는 설명이에요.' }], hint: c.summary })
+    out.push({ ...base, form: 'ox', level: 1, fam: `${fam}o`, root: fam, stem: `${k.term}: ${cap1(k.desc)}`, body: k.desc, answer: 'O', wrong: [{ text: 'X', note: '맞는 설명이에요.' }], hint: c.summary })
     if (names.length >= 2) out.push({ ...base, form: 'term', level: 2, stem: `“${k.desc}”\n알맞은 말을 고르세요.`, answer: k.term, wrong: names.slice(0, 2), hint: h, recall: '알맞은 말' })
     if (descs.length >= 2) out.push({ ...base, form: 'desc', level: 2, stem: `${k.term}에 대한 설명으로 알맞은 것은?`, answer: k.desc, wrong: descs.slice(0, 2), hint: c.summary, recall: `${k.term}의 뜻` })
     if (names.length >= 4) out.push({ ...base, form: 'term', level: 3, stem: `“${k.desc}”\n다음 중 이 설명에 해당하는 것은?`, answer: k.term, wrong: names.slice(0, 4), hint: h, recall: '알맞은 말' })
@@ -616,18 +673,20 @@ export function makeGen(ix: LessonIndex): Gen {
       const out: KhQuestion[] = []
       const seenKey = new Set<string>()
       const seenText = new Set<string>()
-      for (const l of lessons) {
-        const ds = draftsOf(ix, l)
-        for (const lv of [1, 2, 3, 4])
-          for (const d of choose(ds, lv)) {
-            const q = toQuestion(d, l, c)
-            const text = `${q.stem}|${q.source_text ?? ''}|${q.answer}`
-            if (new Set(q.choices).size !== q.choices.length || seenKey.has(q.question_key) || seenText.has(text)) continue
-            seenKey.add(q.question_key)
-            seenText.add(text)
-            out.push(q)
-          }
+      const add = (d: Draft, l: Lesson) => {
+        const q = toQuestion(d, l, c)
+        const text = `${q.stem}|${q.source_text ?? ''}|${q.answer}`
+        if (new Set(q.choices).size !== q.choices.length || seenKey.has(q.question_key) || seenText.has(text)) return
+        seenKey.add(q.question_key)
+        seenText.add(text)
+        out.push(q)
       }
+      const sets = lessons.map((l) => {
+        const ds = draftsOf(ix, l)
+        return { l, by: [1, 2, 3, 4].map((lv) => choose(ds, lv)) }
+      })
+      for (const { l, by } of sets) for (const [first] of by) for (const d of first) add(d, l)
+      for (const { l, by } of sets) for (const [, more] of by) for (const d of more) add(d, l)
       if (!lessons.length) out.push(...fromKeywords(c, unit))
       cache.set(id, out)
       return out
@@ -658,14 +717,14 @@ const TOPICS = [
 ]
 const topicOf = (t: string) => TOPICS.findIndex((r) => r.test(t))
 /** 이름으로 찾은 사실들 (없으면 핵심 용어의 뜻) */
-function factsOf(ix: LessonIndex, name: string): string[] {
+export function factsOf(ix: LessonIndex, name: string): string[] {
   const xs = ix.byName.get(name)?.flatMap((s) => s.facts.map((f) => f.text)) ?? []
   if (xs.length) return xs
   const card = Object.values(OUTLINE).flatMap((o) => o.cards).find((c) => c[0] === name)
   return card ? [card[1]] : []
 }
 /** xs 가운데 t와 같은 주제의 사실 (없으면 null) */
-function sameTopic(xs: string[], t: string): string | null {
+export function sameTopic(xs: string[], t: string): string | null {
   const k = topicOf(t)
   const same = k < 0 ? [] : xs.filter((x) => topicOf(x) === k)
   return same.sort((a, b) => similar(b, t) - similar(a, t))[0] ?? null

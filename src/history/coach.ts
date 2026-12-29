@@ -7,6 +7,7 @@ const NEXT: Record<string, string> = {
   confusion: '헷갈린 개념과 비교하고 새 변형 문제로 구별',
   careless: '비슷한 함정이 있는 새 문제 1개',
   time: '시간을 재며 같은 난이도 새 문제',
+  blank: '떠올리지 못함 (시간이 다 됨 또는 모르겠어요) — 외울 것을 짧게 보고 같은 사실을 다른 방향의 새 문제로 확인',
   guess_correct: '찍어서 맞힘 — 새 변형 문제로 확인',
   unsure_correct: '헷갈려서 맞힘 — 새 변형 문제로 확인',
 }
@@ -21,6 +22,7 @@ export function coachRowsOf(model: HistoryModel) {
       const levels = ([1, 2, 3, 4] as const).filter((l) => m.need[l] > 0)
       const practice = m.ev.filter((e) => e.mode !== 'mock')
       const mixed = m.ev.filter((e) => e.first && (e.mode === 'mixed' || e.mode === 'real'))
+      const lastWrong = m.ev.findLast((e) => !e.correct)
       const pct = (a: number, b: number) => (b ? Math.round((a / b) * 1000) / 1000 : null)
       return {
         subject: 'korean_history',
@@ -45,7 +47,7 @@ export function coachRowsOf(model: HistoryModel) {
         need_levels: levels,
         priority: priority(m),
         reasons: m.reasons,
-        next_action: m.lastCause ? NEXT[m.lastCause] : m.unseen[m.level as 1] || m.unseen[Math.min(4, m.level + 1) as 1] ? `Level ${m.level} 새 문제로 확인` : '새 변형 문제가 필요해요',
+        next_action: m.lastCause ? NEXT[m.weak && lastWrong?.blank ? 'blank' : m.lastCause] : m.unseen[m.level as 1] || m.unseen[Math.min(4, m.level + 1) as 1] ? `Level ${m.level} 새 문제로 확인` : '새 변형 문제가 필요해요',
         error_causes: m.causes,
       }
     })

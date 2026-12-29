@@ -282,7 +282,8 @@ function beforeExam(due: string, today: string, exam: string | null, key: string
 /** 한 문제를 푼 뒤 개념 진도(kh_progress 한 줄)와 갱신된 상태 */
 export function progressAfter(prev: KhProgress | undefined, cm: CM, q: KhQuestion, a: AnswerInput, cat: Catalog, seen: Map<string, number>): { row: KhProgress; model: CM; first: boolean } {
   const first = !seen.has(q.question_key) && !q.question_key.startsWith('mock_')
-  const ev: Ev = { q: q.question_key, at: a.now, date: a.today, level: q.level, correct: a.correct, hint: a.hint, conf: a.confidence, first, mode: a.mode, ms: a.ms, cause: null }
+  const last = cm.ev.findLast((e) => e.q === q.question_key)
+  const ev: Ev = { q: q.question_key, at: a.now, date: a.today, level: q.level, correct: a.correct, hint: a.hint, conf: a.confidence, first, mode: a.mode, ms: a.ms, cause: null, ...(last ? { rest: diffDays(a.today, last.date) } : {}) }
   const seen2 = new Map(seen).set(q.question_key, (seen.get(q.question_key) ?? 0) + 1)
   const base = prev ?? emptyProgress(q.concept_key)
   const evs = [...cm.ev, ev]
@@ -325,9 +326,9 @@ export function subjectName(q: KhQuestion, cat: Catalog): string | null {
   )
 }
 /** 고른 오답이 무엇(누구)의 내용인지 이름으로. 사이트가 만든 문제는 적혀 있고, 등록된 문제는 선택지와 그 해설에서 찾음 */
-export function rivalName(q: KhQuestion, chosen: string, cat: Catalog): string | null {
-  const i = q.choices.indexOf(chosen)
-  if (i < 0 || chosen === q.answer) return null
+export function rivalName(q: KhQuestion, chosen: string | null, cat: Catalog): string | null {
+  const i = chosen == null ? -1 : q.choices.indexOf(chosen)
+  if (chosen == null || i < 0 || chosen === q.answer) return null
   if (q.owners) return q.owners[i] ?? null
   if (!cat.ix) return null
   const me = subjectName(q, cat)
@@ -335,9 +336,15 @@ export function rivalName(q: KhQuestion, chosen: string, cat: Catalog): string |
   return name && name !== me ? name : null
 }
 /** 틀린 답에서 '무엇을 무엇과, 어떤 사실끼리' 바꿔 골랐는지 */
-export function mixOf(q: KhQuestion, chosen: string, cat: Catalog): (Mix & { a: string; b: string }) | null {
+export function mixOf(q: KhQuestion, chosen: string | null, cat: Catalog): (Mix & { a: string; b: string }) | null {
+  if (chosen == null) return null
   const a = subjectName(q, cat)
   const b = rivalName(q, chosen, cat)
+  if (q.form === 'both' && q.two && b) {
+    // 공통점을 물었는데 한쪽에만 맞는 것을 고름 → 그 둘의 차이 (둘 다 아닌 다른 대상의 사실이면 그 대상과의 차이)
+    const [x, y] = q.two
+    return b === x ? { a: x, b: y, fa: chosen } : b === y ? { a: x, b: y, fb: chosen } : { a: y, b, fb: chosen }
+  }
   if (!a || !b || a === b) return null
   const quote = /^“([^”]+)”/.exec(q.stem)?.[1] ?? /\n“([^”]+)”$/.exec(q.stem)?.[1] ?? null
   switch (q.form) {
@@ -373,7 +380,8 @@ export function lessonFor(q: KhQuestion, cat: Catalog): Lesson | null {
 
 
 /** 고른 오답이 어느 개념의 내용인지 (비슷한 개념과 헷갈린 경우 비교해서 보여 주려고) */
-export function confusedConcept(q: KhQuestion, chosen: string, cat: Catalog): KhConcept | null {
+export function confusedConcept(q: KhQuestion, chosen: string | null, cat: Catalog): KhConcept | null {
+  if (chosen == null) return null
   const i = q.choices.indexOf(chosen)
   const text = `${chosen} ${q.choice_notes[i] ?? ''}`
   const own = cat.conceptMap.get(q.concept_key)
